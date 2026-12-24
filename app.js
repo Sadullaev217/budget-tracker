@@ -2,10 +2,21 @@ const EXPENSE_CATS = ['Food','Housing','Transport','Utilities','Entertainment','
 const INCOME_CATS = ['Salary','Freelance','Gift','Other'];
 
 const DEFAULT_ACCOUNTS = ['Cash','Bank','Credit card'];
-let state = { transactions: [], goals: [], recurring: [], recurringGenerated: {}, trash: [] };
+let state = { transactions: [], goals: [], recurring: [], recurringGenerated: {}, trash: [], transfers: [] };
 function accounts(){
   const custom = (state.settings && state.settings.accounts) || [];
   return custom.length ? custom : DEFAULT_ACCOUNTS;
+}
+// Entries saved without an account count toward the first one.
+function accountOf(tx){ return tx.account || accounts()[0]; }
+// Includes removed accounts that still have entries, so no money disappears from view.
+function accountNames(){
+  const used = [...state.transactions.map(accountOf), ...state.transfers.flatMap(t => [t.from, t.to])];
+  return Array.from(new Set([...accounts(), ...used]));
+}
+function accountOptions(selected = accounts()[0]){
+  return Array.from(new Set([...accounts(), selected])).map(a =>
+    `<option value="${escapeHtml(a)}"${a === selected ? ' selected' : ''}>${escapeHtml(a)}</option>`).join('');
 }
 let activeAccount = 'all';
 
@@ -66,10 +77,12 @@ function fmt(cents){ return formatMoney(cents, userCurrency()); }
 async function signOut(){
   sync.close();
   loadFailed = false;
-  await sb.auth.signOut();
+  // Without a connection supabase-js keeps the session, so remove it here.
+  const ended = await withTimeout(sb.auth.signOut(), AUTH_TIMEOUT).catch(error => ({ error }));
+  if(ended.error) localStorage.removeItem(sb.auth.storageKey);
   currentUser = null;
   currentUserId = null;
-  state = { transactions: [], goals: [], recurring: [], recurringGenerated: {}, trash: [] };
+  state = { transactions: [], goals: [], recurring: [], recurringGenerated: {}, trash: [], transfers: [] };
   activeTab = 'overview';
   authMode = 'signin';
   authError = '';
@@ -108,10 +121,21 @@ const syncStore = {
 
 // supabase-js reports failures, including no connection, in `error`; it doesn't throw.
 const CLOUD_TIMEOUT = 15000;
+const AUTH_TIMEOUT = 5000;
+const OPEN_TIMEOUT = 5000;   // at startup, when this device has a copy to show instead
+let cloudTimeout = CLOUD_TIMEOUT;
+function withTimeout(promise, ms){
+  return Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error('Timed out')), ms))]);
+}
+// The abort signal covers the request itself, withTimeout also the token refresh before it.
+function cloudRequest(query){
+  if(!navigator.onLine) throw new Error('No connection');
+  return withTimeout(query, cloudTimeout);
+}
 const syncCloud = {
   async read(id){
-    const { data, error } = await sb.from('user_data').select('data, updated_at').eq('user_id', id)
-      .abortSignal(AbortSignal.timeout(CLOUD_TIMEOUT)).maybeSingle();
+    const { data, error } = await cloudRequest(sb.from('user_data').select('data, updated_at').eq('user_id', id)
+      .abortSignal(AbortSignal.timeout(CLOUD_TIMEOUT)).maybeSingle());
     if(error) throw error;
     return data && { data: data.data, rev: data.updated_at };
   },
@@ -121,7 +145,7 @@ const syncCloud = {
     const query = rev === null
       ? table.insert({ user_id: id, ...row })
       : table.update(row).eq('user_id', id).eq('updated_at', rev);
-    const { data: rows, error } = await query.select('updated_at').abortSignal(AbortSignal.timeout(CLOUD_TIMEOUT));
+    const { data: rows, error } = await cloudRequest(query.select('updated_at').abortSignal(AbortSignal.timeout(CLOUD_TIMEOUT)));
     if(error && error.code === '23505') return null;   // another device created the row first
     if(error) throw error;
     return rows.length ? rows[0].updated_at : null;
@@ -151,7 +175,9 @@ document.addEventListener('visibilitychange', () => { if(document.visibilityStat
 
 async function loadUserData(){
   state = normalizeState({});
+  cloudTimeout = syncStore.read(currentUserId) ? OPEN_TIMEOUT : CLOUD_TIMEOUT;
   loadFailed = !(await sync.open(currentUserId));
+  cloudTimeout = CLOUD_TIMEOUT;
   if(loadFailed) return;
   if(state.settings && state.settings.theme){
     document.documentElement.setAttribute('data-theme', state.settings.theme);
@@ -193,7 +219,32 @@ function checkBillReminders(){
   });
 }
 
+// supabase-js returns no session when it can't refresh an expired one, but keeps it stored.
+// That is enough to open this device's copy. The cloud still checks every request.
+function storedUser(){
+  try{ return JSON.parse(localStorage.getItem(sb.auth.storageKey)).user || null; }catch(e){ return null; }
+}
+async function currentSessionUser(){
+  if(navigator.onLine){
+    try{
+      const { data: { session } } = await withTimeout(sb.auth.getSession(), AUTH_TIMEOUT);
+      if(session) return session.user;
+    }catch(e){}
+  }
+  return storedUser();
+}
 async function restoreSession(){
+  if(!sb){
+    document.getElementById('app').innerHTML = `
+      <div class="auth-wrap">
+        <div class="auth-card" role="alert">
+          <h1 class="auth-title">Couldn't open the app</h1>
+          <p class="auth-tagline">Part of it didn't load. Check your connection and try again.</p>
+          <button type="button" class="btn" style="width:100%;" onclick="location.reload()">Try again</button>
+        </div>
+      </div>`;
+    return;
+  }
   sb.auth.onAuthStateChange((event) => {
     if(event === 'PASSWORD_RECOVERY'){
       authMode = 'newpassword';
@@ -203,10 +254,10 @@ async function restoreSession(){
     }
   });
   try {
-    const { data: { session } } = await sb.auth.getSession();
-    if(session && authMode !== 'newpassword'){
-      currentUser = session.user.email;
-      currentUserId = session.user.id;
+    const user = await currentSessionUser();
+    if(user && authMode !== 'newpassword'){
+      currentUser = user.email;
+      currentUserId = user.id;
       await loadUserData();
     }
   } catch(e) {}
@@ -671,7 +722,9 @@ function generateReport(){
     ({ from, to } = dateRange(overviewRange, now));
     label = { month: 'This month', lastmonth: 'Last month', quarter: 'This quarter', year: 'This year', all: 'All time' }[overviewRange] || overviewRange;
   }
-  const filtered = from ? state.transactions.filter(tx => (!from || tx.date >= from) && (!to || tx.date <= to)) : state.transactions;
+  const inAccount = activeAccount === 'all' ? state.transactions : state.transactions.filter(tx => accountOf(tx) === activeAccount);
+  if(activeAccount !== 'all') label += ` · ${activeAccount}`;
+  const filtered = from ? inAccount.filter(tx => (!from || tx.date >= from) && (!to || tx.date <= to)) : inAccount;
   const t = sumTotals(filtered);
   const catEntries = Object.entries(t.byCategory).sort((a, b) => b[1] - a[1]);
   const topCats = catEntries.slice(0, 8).map(([cat, amt]) =>

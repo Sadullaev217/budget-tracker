@@ -69,7 +69,7 @@ function migrateData(data){
 // present, and a unique id on each item (merging devices matches items by id).
 function normalizeState(raw){
   const { data } = migrateData(raw);
-  ['transactions', 'goals', 'recurring', 'trash'].forEach(key => {
+  ['transactions', 'goals', 'recurring', 'trash', 'transfers'].forEach(key => {
     const seen = new Set();
     data[key] = (Array.isArray(data[key]) ? data[key] : []).map(item => {
       const id = item.id && !seen.has(item.id) ? item.id : uid();
@@ -130,6 +130,9 @@ function cleanSettings(raw){
   if(isPlainObject(s.budgets)){
     out.budgets = Object.fromEntries(Object.entries(s.budgets).map(([cat, v]) => [cat, Math.round(Number(v))]).filter(([, v]) => v > 0));
   }
+  if(isPlainObject(s.accountStarts)){
+    out.accountStarts = Object.fromEntries(Object.entries(s.accountStarts).map(([name, v]) => [name, Math.round(Number(v))]).filter(([, v]) => v));
+  }
   ['customExpenseCats', 'customIncomeCats', 'accounts', 'tileOrder'].forEach(k => { if(Array.isArray(s[k])) out[k] = s[k].map(String); });
   ['budgetCarryOver', 'billReminders', 'onboarded'].forEach(k => { if(typeof s[k] === 'boolean') out[k] = s[k]; });
   if(Array.isArray(s.templates)){
@@ -153,8 +156,11 @@ function cleanRecurring(r){
     if(key in r && !(Number.isInteger(r[key]) && r[key] >= min && r[key] <= max)) delete out[key];
   });
   ['startDate', 'activeFrom'].forEach(key => { if(key in r && !ISO_DATE.test(String(r[key]))) delete out[key]; });
-  ['category', 'note'].forEach(key => { if(key in r) out[key] = String(r[key]); });
+  ['category', 'note', 'account'].forEach(key => { if(key in r) out[key] = String(r[key]); });
   return out;
+}
+function cleanTransfer(t){
+  return { id: cleanId(t.id), amount: Math.round(Number(t.amount)), from: String(t.from), to: String(t.to), date: String(t.date), note: String(t.note || '') };
 }
 
 // Validate a parsed backup file. Returns { data } (migrated to the current
@@ -178,6 +184,9 @@ function parseBackup(obj){
   const trash = (Array.isArray(data.trash) ? data.trash : [])
     .filter(t => okTx(t) && !Number.isNaN(Date.parse(t._deletedAt)))
     .map(t => ({ ...cleanTransaction(t), _deletedAt: new Date(t._deletedAt).toISOString() }));
+  const transfers = (Array.isArray(data.transfers) ? data.transfers : [])
+    .filter(t => isPlainObject(t) && Number(t.amount) > 0 && ISO_DATE.test(String(t.date)) && t.from && t.to && t.from !== t.to)
+    .map(cleanTransfer);
   return { data: {
     v: DATA_VERSION,
     transactions: data.transactions.map(cleanTransaction),
@@ -185,7 +194,8 @@ function parseBackup(obj){
     settings: cleanSettings(data.settings),
     recurring,
     recurringGenerated: isPlainObject(data.recurringGenerated) ? data.recurringGenerated : {},
-    trash
+    trash,
+    transfers
   } };
 }
 
@@ -279,6 +289,16 @@ function sumTotals(transactions){
     }
   });
   return { income, expense, balance: income - expense, byCategory };
+}
+
+// What each account holds at the end of `asOf`: its starting amount, plus income, minus
+// expenses, plus or minus transfers. Entries without an account count toward `fallback`.
+function accountBalances(names, { transactions = [], transfers = [], starts = {}, fallback, asOf }){
+  const balances = Object.fromEntries(names.map(n => [n, starts[n] || 0]));
+  const add = (name, cents) => { if(name in balances) balances[name] += cents; };
+  transactions.filter(t => t.date <= asOf).forEach(t => add(t.account || fallback, t.type === 'income' ? t.amount : -t.amount));
+  transfers.filter(t => t.date <= asOf).forEach(t => { add(t.from, -t.amount); add(t.to, t.amount); });
+  return balances;
 }
 
 function sumDay(transactions, dateStr){
@@ -424,7 +444,8 @@ function generateRecurringEntries(recurring, recurringGenerated, now, idFn){
       if(recurringGenerated[key]) return;
       entries.push({
         id: idFn(key), type: r.type, amount: r.amount, category: r.category,
-        date, note: r.note ? `${r.note} (recurring)` : '(recurring)'
+        date, note: r.note ? `${r.note} (recurring)` : '(recurring)',
+        ...(r.account ? { account: r.account } : {})
       });
       generated[key] = true;
     });
@@ -505,5 +526,5 @@ function monthlyCategorySeries(transactions, now, months = 6, top = 6){
 }
 
 if(typeof module !== 'undefined' && module.exports){
-  module.exports = { DATA_VERSION, CURRENCIES, DEFAULT_CURRENCY, CAT_COLORS, DAY_NAMES, MONTH_NAMES, toCents, amountError, formatMoney, formatMoneyCompact, localISO, escapeHtml, migrateData, normalizeState, parseBackup, transactionsToCSV, filterTransactions, currentMonthByCategory, previousMonthByCategory, sumTotals, sumDay, monthlyExpenseSeries, monthlyIncomeExpenseSeries, balanceOverTime, mergeCats, generateRecurringEntries, isOverBudget, dateRange, categoryColor, dailyExpenseSeries, monthlyCategorySeries, REST_LABEL, recurringDates, nextRecurringDate, checkSplits, exportRows };
+  module.exports = { DATA_VERSION, CURRENCIES, DEFAULT_CURRENCY, CAT_COLORS, DAY_NAMES, MONTH_NAMES, toCents, amountError, formatMoney, formatMoneyCompact, localISO, escapeHtml, migrateData, normalizeState, parseBackup, transactionsToCSV, filterTransactions, accountBalances, currentMonthByCategory, previousMonthByCategory, sumTotals, sumDay, monthlyExpenseSeries, monthlyIncomeExpenseSeries, balanceOverTime, mergeCats, generateRecurringEntries, isOverBudget, dateRange, categoryColor, dailyExpenseSeries, monthlyCategorySeries, REST_LABEL, recurringDates, nextRecurringDate, checkSplits, exportRows };
 }

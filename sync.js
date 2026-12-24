@@ -72,10 +72,12 @@ function mergeStates(base, local, remote){
     transactions: mergeById,
     recurring: mergeById,
     trash: mergeById,
+    transfers: mergeById,
     goals: (b, l, r) => mergeById(b, l, r, mergeGoal),
     recurringGenerated: mergeObject,
     settings: (b, l, r) => mergeObject(b, l, r, {
       budgets: mergeObject,
+      accountStarts: mergeObject,
       customExpenseCats: mergeSet,
       customIncomeCats: mergeSet,
       accounts: mergeSet,

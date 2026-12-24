@@ -109,6 +109,10 @@ function renderDaily(){
         </div>
       </div>
       <div class="form-row">
+        <div class="field">
+          <label for="daily-account">Account</label>
+          <select id="daily-account">${accountOptions()}</select>
+        </div>
         <div class="field" style="flex: 3;">
           <label for="daily-note">Note (optional)</label>
           <input type="text" id="daily-note" placeholder="e.g. groceries at the market">
@@ -152,8 +156,9 @@ function attachCalendarHandlers(){
       const amount = toCents(amountEl.value);
       const category = document.getElementById('daily-category').value;
       const note = document.getElementById('daily-note').value.trim();
+      const account = document.getElementById('daily-account').value;
       clearFields(['daily-amount', 'daily-category', 'daily-note']);
-      addTransaction({ type: dailyType, amount, category, date: selectedDate, note });
+      addTransaction({ type: dailyType, amount, category, date: selectedDate, note, account });
     });
   }
 }

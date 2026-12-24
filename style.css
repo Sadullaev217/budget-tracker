@@ -246,6 +246,9 @@ body{
 .stat-row:last-child{ border-bottom: none; }
 .stat-row span:first-child{ color: var(--text-dim); }
 .stat-row span:last-child{ font-weight: 600; font-variant-numeric: tabular-nums; }
+.stat-row .net-negative{ color: var(--expense-text); }
+.stat-total{ margin-bottom: 10px; }
+.stat-total span:first-child{ color: var(--text); font-weight: 600; }
 
 /* Category click-through */
 .cat-link{ cursor: pointer; transition: background .15s; border-radius: 8px; padding: 6px 8px; margin: -6px -8px; }

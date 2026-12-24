@@ -10,6 +10,7 @@ A budget tracker built with vanilla HTML, CSS and JavaScript. There is no build 
 
 - **Overview**: balance, income and expense tiles, a search box, budget alerts, and charts for category spending, monthly trends, balance over time and daily spending. The tiles can be rearranged.
 - **Transactions**: income and expense entries with notes, tags, accounts, foreign currencies, filters and templates. One expense can be split across several categories.
+- **Accounts**: a balance for each account, and transfers between accounts that don't count as income or spending
 - **Trash**: deleted entries can be restored for 30 days
 - **Budgets**: monthly limits per category, with optional carry-over of unspent money
 - **Recurring entries**: weekly, every two weeks, monthly or yearly, with optional bill reminders as browser notifications
@@ -53,6 +54,8 @@ The page also loads files from these services, which can see your IP address: js
 
 Changes are saved in the browser first and then uploaded. The dot next to your email address shows whether the upload worked. Changes that could not be uploaded are kept and sent later.
 
+After one visit with a connection, the app also opens without one if you are signed in.
+
 If two devices change the ledger, their changes are merged:
 
 - New entries from both devices are kept.
@@ -73,7 +76,7 @@ Importing a backup replaces the ledger on every device. The JSON backup on the T
 - `overview.js`, `transactions.js`, `calendar.js`, `goals.js`: one file per tab
 - `chart.js`: SVG charts
 - `sw.js`, `manifest.json`: installable app support
-- `tests/`: unit tests for `lib.js` and `sync.js`
+- `tests/`: unit tests for `lib.js` and `sync.js`, and a check that the offline file list is complete
 
 ## Tests
 
@@ -82,3 +85,5 @@ Requires Node 18 or newer:
 ```bash
 node --test
 ```
+
+GitHub Actions runs them on every push to `main` and on pull requests.

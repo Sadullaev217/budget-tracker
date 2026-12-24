@@ -4,7 +4,7 @@ let overviewSearch = '';
 let layoutEditing = false;
 const SEARCH_LIMIT = 10;
 const TILES = {
-  balance: 'Balance', income: 'Income', expense: 'Expenses', stats: 'Quick stats',
+  balance: 'Balance', income: 'Income', expense: 'Expenses', stats: 'Quick stats', accounts: 'Account balances',
   categories: 'Spending by category', chart: 'Expenses by month', 'ie-chart': 'Income vs. expenses',
   'cat-chart': 'Expenses by category', trend: 'Balance trend', heatmap: 'Daily spending',
   stacked: 'Category trends', burndown: 'Budget burn-down', goals: 'Savings goals'
@@ -44,6 +44,19 @@ function renderOverviewSearch(){
     </div>`;
 }
 
+function renderAccountBalances(){
+  const names = accountNames();
+  const balances = accountBalances(names, {
+    transactions: state.transactions, transfers: state.transfers,
+    starts: (state.settings && state.settings.accountStarts) || {}, fallback: accounts()[0], asOf: todayISO()
+  });
+  const row = (label, cents, cls = '') => `<div class="stat-row${cls}"><span>${escapeHtml(label)}</span><span${cents < 0 ? ' class="net-negative"' : ''}>${fmt(cents)}</span></div>`;
+  return `<h2>Account balances <span class="tile-range">today</span></h2>
+    ${names.map(n => row(n, balances[n])).join('')}
+    ${row('Total', names.reduce((sum, n) => sum + balances[n], 0), ' stat-total')}
+    <button type="button" class="link-btn" id="go-transfer-btn">Transfer money</button>`;
+}
+
 function renderOverview(){
   const now = new Date();
   let from, to;
@@ -53,7 +66,7 @@ function renderOverview(){
   } else {
     ({ from, to } = dateRange(overviewRange, now));
   }
-  const acctFiltered = activeAccount === 'all' ? state.transactions : state.transactions.filter(tx => tx.account === activeAccount);
+  const acctFiltered = activeAccount === 'all' ? state.transactions : state.transactions.filter(tx => accountOf(tx) === activeAccount);
   const filtered = from
     ? acctFiltered.filter(tx => (!from || tx.date >= from) && (!to || tx.date <= to))
     : acctFiltered;
@@ -196,6 +209,7 @@ function renderOverview(){
       <div class="stat-row"><span>Avg daily spend</span><span>${fmt(avgDaily)}</span></div>
       ${topDay ? `<div class="stat-row"><span>Top spending day</span><span>${topDay.d} (${fmt(topDay.total)})</span></div>` : ''}
       <div class="stat-row"><span>Days with expenses</span><span>${expDays.size}</span></div>`,
+    accounts: renderAccountBalances(),
     categories: `<h2>Spending by category</h2>${catRows}`,
     chart: renderChart(chartSeries),
     'ie-chart': renderIncomeExpenseChart(ieSeries),
@@ -226,7 +240,7 @@ function renderOverview(){
     </div>
     <div class="range-picker" role="group" aria-label="Account filter" style="margin-top:6px;">
       <button type="button" class="range-btn${activeAccount === 'all' ? ' active' : ''}" data-acct="all">All accounts</button>
-      ${accounts().map(a => `<button type="button" class="range-btn${activeAccount === a ? ' active' : ''}" data-acct="${escapeHtml(a)}">${escapeHtml(a)}</button>`).join('')}
+      ${accountNames().map(a => `<button type="button" class="range-btn${activeAccount === a ? ' active' : ''}" data-acct="${escapeHtml(a)}">${escapeHtml(a)}</button>`).join('')}
     </div>
     ${alertsHtml}
     ${trendText ? `<div class="trend-insight">${trendText}</div>` : ''}
@@ -248,6 +262,12 @@ function attachOverviewHandlers(){
     txFilter = { query: overviewSearch, type: 'all', category: 'all', dateFrom: '', dateTo: '', tag: '' };
     activeTab = 'transactions';
     pendingFocus = '#filter-query';
+    render();
+  });
+
+  document.getElementById('go-transfer-btn').addEventListener('click', () => {
+    activeTab = 'transactions';
+    pendingFocus = '#transfer-amount';
     render();
   });
 

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { normalizeState, generateRecurringEntries, parseBackup } = require('../lib.js');
+const { normalizeState, generateRecurringEntries, parseBackup, accountBalances, sumTotals } = require('../lib.js');
 const { mergeStates, createSync } = require('../sync.js');
 
 const copy = x => x === undefined ? undefined : JSON.parse(JSON.stringify(x));
@@ -210,7 +210,7 @@ test('two devices generate the same recurring entry once', () => {
 test('normalizeState fills missing lists and repairs missing or repeated ids', () => {
   const s = normalizeState({ v: 2, transactions: [tx('a'), tx('a'), { ...tx('b'), id: undefined }] });
   assert.equal(new Set(s.transactions.map(t => t.id)).size, 3);
-  assert.deepEqual([s.goals, s.recurring, s.trash, s.recurringGenerated], [[], [], [], {}]);
+  assert.deepEqual([s.goals, s.recurring, s.trash, s.transfers, s.recurringGenerated], [[], [], [], [], {}]);
 });
 
 test('imported recurring entries and budgets drop values of the wrong shape', () => {
@@ -221,4 +221,49 @@ test('imported recurring entries and budgets drop values of the wrong shape', ()
   assert.equal('dayOfMonth' in data.recurring[0], false);
   assert.equal('startDate' in data.recurring[0], false);
   assert.deepEqual(data.settings.budgets, { Food: 100 });
+});
+
+const move = (id, amount, from, to, date = '2026-10-02') => ({ id, amount, from, to, date, note: '' });
+
+test('account balances include starts and transfers, and stop at the given day', () => {
+  const transactions = [
+    { ...tx('pay'), type: 'income', amount: 1000, account: 'Bank' },
+    { ...tx('card'), amount: 300, account: 'Card' },
+    { ...tx('none'), amount: 50 },
+    { ...tx('future'), amount: 999, account: 'Bank', date: '2026-12-01' }
+  ];
+  const transfers = [move('t1', 300, 'Bank', 'Card'), move('t2', 5, 'Bank', 'Card', '2026-12-01')];
+  assert.deepEqual(
+    accountBalances(['Cash', 'Bank', 'Card'], { transactions, transfers, starts: { Cash: 200, Card: -100 }, fallback: 'Cash', asOf: '2026-10-31' }),
+    { Cash: 150, Bank: 700, Card: -100 });
+  assert.equal(sumTotals(transactions.slice(0, 3)).expense, 350);
+});
+
+test('transfers and starting balances from two devices are merged', () => {
+  const base = normalizeState({ v: 2, transfers: [move('a', 1, 'Cash', 'Bank')], settings: { accountStarts: { Cash: 5 } } });
+  const local = copy(base), remote = copy(base);
+  local.transfers.push(move('b', 2, 'Cash', 'Bank'));
+  local.settings.accountStarts.Bank = 7;
+  remote.transfers = [move('c', 3, 'Bank', 'Cash')];
+  remote.settings.accountStarts.Cash = 6;
+  const m = mergeStates(base, local, remote);
+  assert.deepEqual(m.transfers.map(t => t.id).sort(), ['b', 'c']);
+  assert.deepEqual(m.settings.accountStarts, { Cash: 6, Bank: 7 });
+});
+
+test('a backup keeps transfers, starting balances and recurring accounts, and drops bad ones', () => {
+  const good = move('a', 100, 'Cash', 'Bank');
+  const { data } = parseBackup({ v: 2, transactions: [], goals: [],
+    transfers: [good, move('same', 5, 'Cash', 'Cash'), move('neg', -5, 'Cash', 'Bank'), move('date', 5, 'Cash', 'Bank', 'soon'), null],
+    recurring: [{ id: 'r', type: 'expense', amount: 5, category: 'Bills', account: 'Card' }],
+    settings: { accountStarts: { Card: -2500, Bad: 'x' } } });
+  assert.deepEqual(data.transfers, [good]);
+  assert.equal(data.recurring[0].account, 'Card');
+  assert.deepEqual(data.settings.accountStarts, { Card: -2500 });
+});
+
+test('a recurring entry passes its account on to the entries it creates', () => {
+  const r = { id: 'r', type: 'expense', amount: 5, category: 'Bills', dayOfMonth: 1, account: 'Card' };
+  const { entries } = generateRecurringEntries([r], {}, new Date(2026, 9, 5), key => key);
+  assert.equal(entries[0].account, 'Card');
 });

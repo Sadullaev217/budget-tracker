@@ -1,8 +1,9 @@
 // Service worker — caches the app shell so the tracker works offline.
 // Network-first for all requests: always try the network, fall back to cache.
-const CACHE_NAME = 'ledger-v5';
+const CACHE_NAME = 'ledger-v6';
 
 const APP_SHELL = [
+  'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.min.js',
   './',
   './index.html',
   './style.css',
@@ -23,7 +24,7 @@ const APP_SHELL = [
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then(cache => cache.addAll(APP_SHELL))
+      .then(cache => cache.addAll(APP_SHELL.map(url => new Request(url, { cache: 'reload' }))))
       .then(() => self.skipWaiting())
   );
 });
@@ -41,16 +42,22 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   if(event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
-  if(url.origin !== location.origin) return;
+  if(url.origin !== location.origin && !APP_SHELL.includes(url.href)) return;
 
   event.respondWith(
     fetch(event.request)
       .then(res => {
-        const clone = res.clone();
-        caches.open(CACHE_NAME).then(c => c.put(event.request, clone));
+        if(res.ok){
+          const clone = res.clone();
+          caches.open(CACHE_NAME).then(c => c.put(event.request, clone));
+        }
         return res;
       })
-      .catch(() => caches.match(event.request))
+      .catch(async () => {
+        // Pages ask for lib.js?v=32, the shell is stored as lib.js.
+        const saved = await caches.match(event.request) || await caches.match(event.request, { ignoreSearch: true });
+        return saved || Response.error();
+      })
   );
 });
 

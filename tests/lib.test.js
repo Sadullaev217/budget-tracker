@@ -456,12 +456,13 @@ test('parseBackup restores everything the app stores', () => {
       { id: 'f', type: 'expense', amount: 1370, category: 'Food', date: '2026-10-06', note: '', account: 'Cash', currency: 'EUR', originalAmount: 1000 }
     ],
     goals: [{ id: 'g', name: 'Trip', target: 100000, saved: 2500, linkedCategory: 'Gift', deadline: '2027-06-01', contributions: [{ date: '2026-10-01', amount: 2500 }] }],
-    recurring: [{ id: 'r', type: 'income', amount: 100, category: 'Salary', note: '', frequency: 'biweekly', startDate: '2026-10-02', activeFrom: '2026-10-10' }],
+    recurring: [{ id: 'r', type: 'income', amount: 100, category: 'Salary', note: '', frequency: 'biweekly', startDate: '2026-10-02', activeFrom: '2026-10-10', account: 'Bank' }],
     recurringGenerated: { 'r:2026-10-16': true },
+    transfers: [{ id: 't', amount: 7500, from: 'Bank', to: 'Visa', date: '2026-10-05', note: 'Card payment' }],
     trash: [{ id: 'd', type: 'expense', amount: 300, category: 'Other', date: '2026-10-03', note: 'Oops', account: 'Bank', _deletedAt: '2026-10-04T10:00:00.000Z' }],
     settings: {
       currency: 'CAD', theme: 'dark', budgets: { Food: 50000 }, customExpenseCats: ['Pets'], customIncomeCats: ['Rent'],
-      accounts: ['Bank', 'Cash', 'Visa'], tileOrder: ['goals', 'balance'], budgetCarryOver: true, billReminders: false, onboarded: true,
+      accounts: ['Bank', 'Cash', 'Visa'], accountStarts: { Bank: 120000, Visa: -4500 }, tileOrder: ['goals', 'balance'], budgetCarryOver: true, billReminders: false, onboarded: true,
       templates: [{ type: 'expense', category: 'Food', note: 'Coffee', amount: 450, account: 'Visa', tags: ['cafe'] }]
     }
   };

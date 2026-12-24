@@ -132,7 +132,7 @@ function renderEditForm(tx){
         </div>
         <div class="field" style="flex: 0 0 120px;">
           <label for="edit-account">Account</label>
-          <select id="edit-account">${accounts().map(a => `<option value="${escapeHtml(a)}"${a === (tx.account || accounts()[0]) ? ' selected' : ''}>${escapeHtml(a)}</option>`).join('')}</select>
+          <select id="edit-account">${accountOptions(accountOf(tx))}</select>
         </div>
       </div>
       <div class="form-row edit-equiv-row"${foreign ? '' : ' style="display:none;"'}>
@@ -293,6 +293,10 @@ function renderRecurringEditForm(r){
       </div>
       ${renderScheduleFields('rec-edit', r)}
       <div class="form-row">
+        <div class="field">
+          <label for="rec-edit-account">Account</label>
+          <select id="rec-edit-account">${accountOptions(accountOf(r))}</select>
+        </div>
         <div class="field" style="flex: 3;">
           <label for="rec-edit-note">Note (optional)</label>
           <input type="text" id="rec-edit-note" value="${escapeHtml(r.note || '')}">
@@ -332,9 +336,81 @@ function saveRecurringEdit(){
     Object.assign(r, next, { activeFrom: todayISO() });
   }
   r.note = document.getElementById('rec-edit-note').value.trim();
+  r.account = document.getElementById('rec-edit-account').value;
   save();
   generateRecurring();
   stopRecurringEdit();
+}
+
+const TRANSFERS_SHOWN = 10;
+function renderTransfers(){
+  const list = state.transfers.slice().sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
+  const line = t => `
+    <div class="ledger-line">
+      <div class="info">
+        <span class="desc">${escapeHtml(t.from)} to ${escapeHtml(t.to)}</span>
+        <span class="cat-tag">${escapeHtml(t.date)}</span>
+        ${t.note ? `<span class="cat-tag">${escapeHtml(t.note)}</span>` : ''}
+      </div>
+      <div class="right">
+        <span class="amt">${fmt(t.amount)}</span>
+        <button type="button" class="del" data-del-transfer="${escapeHtml(t.id)}" aria-label="Delete transfer of ${fmt(t.amount)} from ${escapeHtml(t.from)} to ${escapeHtml(t.to)}"><span aria-hidden="true">✕</span></button>
+      </div>
+    </div>`;
+  return `
+    <div class="card">
+      <h2>Transfers</h2>
+      <p class="card-help">Move money between your accounts. Record credit card payments here, so the spending isn't counted twice.</p>
+      <div class="form-row">
+        <div class="field">
+          <label for="transfer-amount">Amount</label>
+          <input type="number" id="transfer-amount" placeholder="0.00" min="0" step="0.01" inputmode="decimal">
+        </div>
+        <div class="field">
+          <label for="transfer-from">From</label>
+          <select id="transfer-from">${accountOptions()}</select>
+        </div>
+        <div class="field">
+          <label for="transfer-to">To</label>
+          <select id="transfer-to">${accountOptions(accounts()[1])}</select>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="field">
+          <label for="transfer-date">Date</label>
+          <input type="date" id="transfer-date" value="${todayISO()}">
+        </div>
+        <div class="field" style="flex: 2;">
+          <label for="transfer-note">Note (optional)</label>
+          <input type="text" id="transfer-note" placeholder="e.g. credit card payment">
+        </div>
+      </div>
+      <button type="button" class="btn" id="add-transfer-btn">Add transfer</button>
+      ${list.slice(0, TRANSFERS_SHOWN).map(line).join('')}
+      ${list.length > TRANSFERS_SHOWN ? `<details><summary>${list.length - TRANSFERS_SHOWN} older transfers</summary>${list.slice(TRANSFERS_SHOWN).map(line).join('')}</details>` : ''}
+    </div>`;
+}
+function addTransfer(){
+  const el = name => document.getElementById('transfer-' + name);
+  const from = el('from').value, to = el('to').value;
+  if(!validateFields([
+    [el('amount'), amountError(el('amount').value)],
+    [el('to'), from === to ? 'Choose two different accounts.' : ''],
+    [el('date'), el('date').value ? '' : 'Choose a date.']
+  ])) return;
+  state.transfers.push({ id: uid(), amount: toCents(el('amount').value), from, to, date: el('date').value, note: el('note').value.trim() });
+  clearFields(['transfer-amount', 'transfer-note']);
+  save(); render();
+}
+function deleteTransfer(id){
+  const idx = state.transfers.findIndex(t => t.id === id);
+  if(idx < 0) return;
+  const [item] = state.transfers.splice(idx, 1);
+  save(); render();
+  showUndoToast(`Deleted transfer from ${item.from} to ${item.to}.`, () => {
+    state.transfers.splice(Math.min(idx, state.transfers.length), 0, item);
+    save(); render();
+  });
 }
 
 function renderRecurringPreview(){
@@ -470,7 +546,7 @@ function renderTransactions(t){
         </div>
         <div class="field" style="flex: 0 0 120px;">
           <label for="tx-account">Account</label>
-          <select id="tx-account">${accounts().map(a => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`).join('')}</select>
+          <select id="tx-account">${accountOptions()}</select>
         </div>
       </div>
       <div class="form-row tx-equiv-row" style="display:none;">
@@ -537,6 +613,7 @@ function renderTransactions(t){
         }).join('')}
       </div>`;
     })()}
+    ${renderTransfers()}
     <div class="card">
       <h2>Settings</h2>
       <div class="field settings-field">
@@ -573,6 +650,19 @@ function renderTransactions(t){
         <div class="custom-cat-tags">${accounts().map(a =>
           `<span class="cat-chip">${escapeHtml(a)} <button type="button" class="chip-remove" data-remove-acct="${escapeHtml(a)}" aria-label="Remove ${escapeHtml(a)}">✕</button></span>`
         ).join('')}</div>
+        <h3>Starting balances</h3>
+        <p class="card-help">What each account held before your first entry. Use a minus sign for money you owe.</p>
+        <div class="budget-grid">
+          ${accountNames().map(a => {
+            const start = ((state.settings && state.settings.accountStarts) || {})[a];
+            return `
+            <div class="budget-row">
+              <label for="acct-start-${escapeHtml(a)}">${escapeHtml(a)}</label>
+              <input type="number" id="acct-start-${escapeHtml(a)}" class="budget-input" data-acct-start="${escapeHtml(a)}" step="0.01" placeholder="0.00" value="${start ? (start / 100).toFixed(2) : ''}">
+            </div>`;
+          }).join('')}
+        </div>
+        <button type="button" class="btn ghost" id="save-starts-btn">Save starting balances</button>
       </div>
     </div>
     <div class="card">
@@ -619,6 +709,10 @@ function renderTransactions(t){
             <select id="rec-category">
               ${categoryOptions('expense')}
             </select>
+          </div>
+          <div class="field">
+            <label for="rec-account">Account</label>
+            <select id="rec-account">${accountOptions()}</select>
           </div>
         </div>
         ${renderScheduleFields('rec')}
@@ -708,7 +802,7 @@ function loadSheetJS(){
   return sheetJsPromise;
 }
 
-function buildWorkbook(XLSX, transactions, currency){
+function buildWorkbook(XLSX, transactions, currency, transfers = []){
   const symbol = new Intl.NumberFormat(undefined, { style: 'currency', currency, currencyDisplay: 'narrowSymbol' })
     .formatToParts(0).find(p => p.type === 'currency').value;
   const money = cents => ({ t: 'n', v: cents / 100, z: `"${symbol}"#,##0.00` });
@@ -730,6 +824,10 @@ function buildWorkbook(XLSX, transactions, currency){
     ['Expense category', 'Total'],
     ...byCategory.map(([cat, cents]) => [cat, money(cents)])
   ], [20, 14]), 'By category');
+  if(transfers.length) XLSX.utils.book_append_sheet(wb, sheet([
+    ['Date', 'From', 'To', 'Amount', 'Note'],
+    ...transfers.map(t => [date(t.date), t.from, t.to, money(t.amount), t.note])
+  ], [12, 16, 16, 14, 32]), 'Transfers');
   return wb;
 }
 
@@ -737,7 +835,7 @@ async function exportExcel(){
   setBackupStatus('Preparing the Excel file…', false);
   try{
     const XLSX = await loadSheetJS();
-    XLSX.writeFile(buildWorkbook(XLSX, state.transactions, userCurrency()), backupFilename('xlsx'));
+    XLSX.writeFile(buildWorkbook(XLSX, state.transactions.map(t => ({ ...t, account: accountOf(t) })), userCurrency(), state.transfers), backupFilename('xlsx'));
     setBackupStatus(`Exported ${state.transactions.length} transactions as Excel.`, false);
   }catch(e){
     setBackupStatus('Could not create the Excel file. Check your connection and try again, or use the CSV export.', true);
@@ -985,6 +1083,8 @@ function attachTransactionHandlers(t){
       const settings = { ...(state.settings || {}) };
       const accts = (settings.accounts || [...DEFAULT_ACCOUNTS]).filter(a => a !== name);
       if(!accts.length) return;
+      // Entries without an account belong to the first one, so name it before it goes.
+      if(name === accounts()[0]) [...state.transactions, ...state.recurring, ...state.trash].forEach(t => { if(!t.account) t.account = name; });
       settings.accounts = accts;
       state.settings = settings;
       if(activeAccount === name) activeAccount = 'all';
@@ -992,12 +1092,28 @@ function attachTransactionHandlers(t){
     });
   });
 
+  const saveStartsBtn = document.getElementById('save-starts-btn');
+  if(saveStartsBtn) saveStartsBtn.addEventListener('click', () => {
+    const accountStarts = {};
+    document.querySelectorAll('[data-acct-start]').forEach(inp => {
+      const cents = toCents(inp.value);
+      if(cents) accountStarts[inp.dataset.acctStart] = cents;
+    });
+    state.settings = { ...(state.settings || {}), accountStarts };
+    save(); render();
+  });
+  const addTransferBtn = document.getElementById('add-transfer-btn');
+  if(addTransferBtn) addTransferBtn.addEventListener('click', addTransfer);
+  document.querySelectorAll('[data-del-transfer]').forEach(btn => {
+    btn.addEventListener('click', () => deleteTransfer(btn.dataset.delTransfer));
+  });
+
   // Monthly budgets
   const saveBudgetsBtn = document.getElementById('save-budgets-btn');
   if(saveBudgetsBtn){
     saveBudgetsBtn.addEventListener('click', () => {
       const budgets = {};
-      document.querySelectorAll('.budget-input').forEach(inp => {
+      document.querySelectorAll('[data-budget-cat]').forEach(inp => {
         const cat = inp.dataset.budgetCat;
         const cents = toCents(inp.value);
         if(Number.isFinite(cents) && cents > 0) budgets[cat] = cents;
@@ -1046,7 +1162,8 @@ function attachTransactionHandlers(t){
       const amount = toCents(amountEl.value);
       const category = document.getElementById('rec-category').value;
       const note = document.getElementById('rec-note').value.trim();
-      const entry = { id: uid(), type, amount, category, note, startDate: todayISO(), ...readSchedule('rec') };
+      const account = document.getElementById('rec-account').value;
+      const entry = { id: uid(), type, amount, category, note, account, startDate: todayISO(), ...readSchedule('rec') };
       if(!state.recurring) state.recurring = [];
       state.recurring.push(entry);
       save();
