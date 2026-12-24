@@ -1,11 +1,11 @@
 // Charts: bar chart (monthly expenses) and donut chart (category breakdown).
 // Globals used: state, userCurrency, fmt, formatMoneyCompact, escapeHtml.
 
-// Geometry for a half-width tile, drawn at its real pixel size so label sizes are
+// Geometry for a half-width tile (or a full-width one, with wide), drawn at its real pixel size so label sizes are
 // the same on every screen. Labels shrink a little when the month columns get narrow.
-function chartFrame(columns){
+function chartFrame(columns, wide = false){
   const page = Math.min(900, window.innerWidth - 32);
-  const W = Math.max(220, (window.innerWidth <= 640 ? page : (page - 16) / 2) - 50);
+  const W = Math.max(220, (wide || window.innerWidth <= 640 ? page : (page - 16) / 2) - 50);
   const slot = W / columns;
   const font = Math.max(9, Math.min(15, slot / 3.9));
   const fits = text => text.length * font * 0.6 <= slot - 3;   // Plex Mono is 0.6em wide
@@ -82,8 +82,8 @@ function renderCategoryChart(byCategory){
     const x2 = cx + R * Math.cos(endAngle), y2 = cy + R * Math.sin(endAngle);
     const color = categoryColor(cat);
     const path = entries.length === 1
-      ? `<circle cx="${cx}" cy="${cy}" r="${R}" fill="${color}" opacity="0.85" data-cat-click="${escapeHtml(cat)}" style="cursor:pointer"/>`
-      : `<path d="M${cx},${cy} L${x1},${y1} A${R},${R} 0 ${large} 1 ${x2},${y2} Z" fill="${color}" opacity="0.85" data-cat-click="${escapeHtml(cat)}" style="cursor:pointer"/>`;
+      ? `<circle cx="${cx}" cy="${cy}" r="${R}" class="donut-slice" fill="${color}" data-cat-click="${escapeHtml(cat)}" style="cursor:pointer"/>`
+      : `<path d="M${cx},${cy} L${x1},${y1} A${R},${R} 0 ${large} 1 ${x2},${y2} Z" class="donut-slice" fill="${color}" data-cat-click="${escapeHtml(cat)}" style="cursor:pointer"/>`;
     startAngle = endAngle;
     return { path, cat, amt, pct: Math.round(frac * 100), color };
   });
@@ -92,7 +92,7 @@ function renderCategoryChart(byCategory){
   ).join('');
   return `
     <div class="cat-chart-wrap">
-      <svg viewBox="0 0 180 180" class="cat-chart-svg">${slices.map(s => s.path).join('')}<circle cx="${cx}" cy="${cy}" r="40" fill="var(--surface)"/><text x="${cx}" y="${cy + 5}" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="600">${formatMoneyCompact(total, userCurrency())}</text></svg>
+      <svg viewBox="0 0 180 180" class="cat-chart-svg">${slices.map(s => s.path).join('')}<circle cx="${cx}" cy="${cy}" r="40" fill="var(--surface)"/><text x="${cx}" y="${cy + 5}" text-anchor="middle" class="donut-total">${formatMoneyCompact(total, userCurrency())}</text></svg>
       <div class="chart-legend">${legend}</div>
     </div>`;
 }
@@ -193,7 +193,7 @@ function renderBalanceTrend(series){
       <svg class="chart-svg trend-chart-svg" viewBox="0 0 ${f.W} ${H}" style="--chart-font:${f.font}px">
         <line class="chart-baseline" x1="0" y1="${zeroY}" x2="${f.W}" y2="${zeroY}" stroke-dasharray="4 3"></line>
         <path d="${areaPath}" fill="var(--trend)" opacity="0.12"></path>
-        <path d="${linePath}" fill="none" stroke="var(--trend)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>
+        <path class="trend-line" d="${linePath}"></path>
         ${dots}
         ${labels}
       </svg>
@@ -309,7 +309,7 @@ function renderCategoryTrends(transactions, now){
   const { cols, series } = monthlyCategorySeries(transactions, now);
   if(!series.length) return '<h2>Category trends</h2><div class="empty">No expenses in the last 6 months.</div>';
   const color = cat => cat === REST_LABEL ? 'var(--text-dimmer)' : categoryColor(cat);
-  const f = chartFrame(cols.length), H = 230;
+  const f = chartFrame(cols.length, true), H = 230;
   const { W, slot, x } = f;
   const padTop = 26, padBottom = 26;
   const max = Math.max(...cols.map(c => c.total));

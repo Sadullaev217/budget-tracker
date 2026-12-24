@@ -460,7 +460,9 @@ function nextRecurringDate(r, now, recurringGenerated = {}){
   return recurringDates(r, localISO(from), localISO(to)).find(d => !recurringGenerated[recurringKey(r, d)]) || null;
 }
 
-const CAT_COLORS = ['#f87171','#60a5fa','#34d399','#fbbf24','#a78bfa','#fb923c','#f472b6','#38bdf8','#4ade80','#facc15','#e879f9','#2dd4bf','#f97316','#818cf8'];
+// Defined per theme in style.css. The first eight are ordered so that neighbours stay
+// apart for colour-blind readers; the rest are tints for people with many categories.
+const CAT_COLORS = Array.from({ length: 14 }, (_, i) => `var(--cat-${i + 1})`);
 const catColorCache = new Map();
 function categoryColor(cat){
   if(catColorCache.has(cat)) return catColorCache.get(cat);

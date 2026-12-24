@@ -32,6 +32,24 @@
   --shadow-hover: 0 14px 34px rgba(91,33,166,0.16);
   --glow: none;
   --text-glow: none;
+  --chart-number: #3B1370;
+  --chart-label: #5B21A6;
+  --chart-line: #A48CC4;
+  --chart-glow: none;
+  --cat-1: #6D28D9;
+  --cat-2: #D11A6B;
+  --cat-3: #0784B0;
+  --cat-4: #857400;
+  --cat-5: #B030C4;
+  --cat-6: #B85C00;
+  --cat-7: #2F55D4;
+  --cat-8: #0A8570;
+  --cat-9: #3E1285;
+  --cat-10: #7E0C3F;
+  --cat-11: #04506B;
+  --cat-12: #4F4500;
+  --cat-13: #6A1877;
+  --cat-14: #6E3700;
   --wordmark: 'Pirata One', 'Old English Text MT', 'IBM Plex Sans', serif;
 }
 
@@ -65,6 +83,24 @@
   --shadow-hover: 0 1px 0 rgba(205,176,255,0.12) inset, 0 0 0 1px rgba(183,140,255,0.3), 0 14px 40px rgba(110,50,200,0.3);
   --glow: 0 0 18px rgba(183,140,255,0.45);
   --text-glow: 0 0 22px rgba(183,140,255,0.55);
+  --chart-number: #F0E6FF;
+  --chart-label: #CDB0FF;
+  --chart-line: rgba(183,140,255,0.5);
+  --chart-glow: drop-shadow(0 0 5px rgba(183,140,255,0.45));
+  --cat-1: #9B6BFF;
+  --cat-2: #F23D8E;
+  --cat-3: #12A8D8;
+  --cat-4: #B0A022;
+  --cat-5: #D65BE8;
+  --cat-6: #D9822B;
+  --cat-7: #4A78F0;
+  --cat-8: #0FAE8E;
+  --cat-9: #C9AEFF;
+  --cat-10: #FF9CC4;
+  --cat-11: #8ADCF5;
+  --cat-12: #DED27A;
+  --cat-13: #EFB5F5;
+  --cat-14: #F4BE8A;
 }
 
 /* Violet and magenta haze with faint scan lines, behind everything */
@@ -240,7 +276,7 @@ body{
 }
 .tile-balance{ display:flex; flex-direction:column; justify-content:center; }
 .tile-income, .tile-expense{ grid-column: span 1; }
-.tile-burndown, .tile-goals{ grid-column: 1 / -1; }
+.tile-stacked, .tile-burndown, .tile-goals{ grid-column: 1 / -1; }
 .tile-balance, .tile-income, .tile-expense{ container-type: inline-size; }
 
 /* Rearranging tiles */
@@ -343,7 +379,7 @@ body{
   font-size: 0.85rem;
   margin-bottom: 6px;
 }
-.cat-top .amt{ font-family: 'IBM Plex Mono', monospace; font-variant-numeric: tabular-nums; color: var(--text-dim); }
+.cat-top .amt{ font-family: 'IBM Plex Mono', monospace; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--chart-number); }
 .bar-track{
   height: 8px;
   background: var(--surface-3);
@@ -361,7 +397,7 @@ body{
 /* Monthly expense chart */
 .chart-wrap{ width: 100%; position: relative; }
 .chart-svg{ width: 100%; height: auto; display:block; overflow: visible; }
-.chart-bar{ fill: var(--expense); transition: fill-opacity .15s; }
+.chart-bar{ fill: var(--expense); filter: var(--chart-glow); transition: fill-opacity .15s; }
 .chart-hit{ fill: transparent; cursor: pointer; }
 .chart-bar-group:hover .chart-bar,
 .chart-bar-group:focus-within .chart-bar{ fill-opacity: 0.8; }
@@ -370,29 +406,35 @@ body{
 .chart-axis-label{
   font-family: 'IBM Plex Mono', monospace;
   font-size: var(--chart-font, 13px);
-  fill: var(--text);
+  fill: var(--chart-label);
   font-weight: 600;
 }
 .chart-value-label{
   font-family: 'IBM Plex Mono', monospace;
   font-size: var(--chart-font, 13px);
-  fill: var(--text);
+  fill: var(--chart-number);
   font-weight: 700;
+  text-shadow: var(--text-glow);
 }
 .chart-value-label.income{ fill: var(--income-text); }
 .chart-value-label.expense{ fill: var(--expense-text); }
 .income-bar{ fill: var(--income-text); }
 .expense-bar{ fill: var(--expense-text); }
-.chart-baseline{ stroke: var(--border); stroke-width: 1; }
+.chart-baseline{ stroke: var(--chart-line); stroke-width: 1.5; }
+.trend-line{ fill: none; stroke: var(--trend); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; filter: var(--chart-glow); }
+.donut-slice{ stroke: var(--surface); stroke-width: 2; }
+.donut-total{ font-family: 'IBM Plex Mono', monospace; font-size: 16px; font-weight: 700; fill: var(--chart-number); text-shadow: var(--text-glow); }
 .chart-tooltip{
   position: absolute;
   pointer-events: none;
-  background: var(--text);
-  color: var(--bg);
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--accent);
+  box-shadow: var(--glow);
   font-family: 'IBM Plex Sans', sans-serif;
-  font-size: 0.8rem;
+  font-size: 0.85rem;
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   white-space: nowrap;
   transform: translate(-50%, -100%);
   opacity: 0;
@@ -863,7 +905,7 @@ input[aria-invalid="true"]{ border-color: var(--expense-text); }
 .burn-row:last-child{ margin-bottom: 0; }
 .burn-header{ display: flex; justify-content: space-between; margin-bottom: 4px; }
 .burn-cat{ font-weight: 600; font-size: 0.88rem; }
-.burn-nums{ font-size: 0.88rem; }
+.burn-nums{ font-family: 'IBM Plex Mono', monospace; font-weight: 600; font-size: 0.85rem; color: var(--chart-number); }
 .burn-row .bar-track{ position: relative; }
 .burn-marker{ position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--text); opacity: 0.45; border-radius: 1px; }
 .burn-status{ font-size: 0.8rem; color: var(--text-dim); margin-top: 3px; }
@@ -873,7 +915,7 @@ input[aria-invalid="true"]{ border-color: var(--expense-text); }
 .burn-over .burn-nums{ color: var(--expense-text); font-weight: 600; }
 
 /* Balance trend line chart */
-.trend-chart-wrap .chart-baseline{ stroke-dasharray: 4 3; opacity: 0.3; }
+.trend-chart-wrap .chart-baseline{ stroke-dasharray: 4 3; }
 
 /* Transaction tags */
 .tx-tag{
@@ -980,8 +1022,8 @@ input[aria-invalid="true"]{ border-color: var(--expense-text); }
 .heat-swatch{ width: 13px; height: 13px; border-radius: 3px; }
 
 /* Category trends */
-.chart-small-label{ font-family: 'IBM Plex Mono', monospace; font-size: var(--chart-font, 13px); fill: var(--text-dim); }
-.chart-small-label.strong{ fill: var(--text); font-weight: 600; }
+.chart-small-label{ font-family: 'IBM Plex Mono', monospace; font-size: var(--chart-font, 13px); font-weight: 600; fill: var(--chart-label); }
+.chart-small-label.strong{ fill: var(--chart-number); font-weight: 700; text-shadow: var(--text-glow); }
 .stack-area{ stroke: var(--surface); stroke-width: 1.5; stroke-linejoin: round; }
 .stack-guide{ stroke: var(--text); stroke-width: 1.5; opacity: 0; }
 .stack-month:hover .stack-guide, .stack-month:focus .stack-guide{ opacity: 0.6; }
