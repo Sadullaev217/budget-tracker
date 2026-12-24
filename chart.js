@@ -176,7 +176,7 @@ function renderBalanceTrend(series){
   const dots = points.map(p => {
     return `
       <g class="trend-point" tabindex="0" role="img" aria-label="${p.label}: ${fmt(Math.abs(p.balance))} ${p.balance >= 0 ? 'positive' : 'negative'}" data-month="${p.label}" data-value="${fmt(p.balance)}" data-cx="${p.x}" data-top="${p.y}">
-        <circle cx="${p.x}" cy="${p.y}" r="4.5" fill="#2563eb"></circle>
+        <circle cx="${p.x}" cy="${p.y}" r="4.5" fill="var(--trend)"></circle>
         <text class="chart-value-label" x="${p.x}" y="13" text-anchor="middle">${f.money(p.balance)}</text>
         <rect class="chart-hit" x="${p.x - f.slot / 2}" y="0" width="${f.slot}" height="${H}"></rect>
       </g>
@@ -192,8 +192,8 @@ function renderBalanceTrend(series){
     <div class="chart-wrap trend-chart-wrap">
       <svg class="chart-svg trend-chart-svg" viewBox="0 0 ${f.W} ${H}" style="--chart-font:${f.font}px">
         <line class="chart-baseline" x1="0" y1="${zeroY}" x2="${f.W}" y2="${zeroY}" stroke-dasharray="4 3"></line>
-        <path d="${areaPath}" fill="#2563eb" opacity="0.12"></path>
-        <path d="${linePath}" fill="none" stroke="#2563eb" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>
+        <path d="${areaPath}" fill="var(--trend)" opacity="0.12"></path>
+        <path d="${linePath}" fill="none" stroke="var(--trend)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>
         ${dots}
         ${labels}
       </svg>

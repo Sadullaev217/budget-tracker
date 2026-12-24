@@ -310,12 +310,16 @@ function renderRecurringEditForm(r){
   `;
 }
 
+// Drafts are kept by field id, so a form left open would fill in the next one.
+const REC_EDIT_FIELDS = ['type', 'amount', 'category', 'account', 'note', 'frequency', 'month', 'day', 'dow', 'start'].map(f => 'rec-edit-' + f);
 function startRecurringEdit(id){
+  clearFields(REC_EDIT_FIELDS);
   editingRecurringId = id;
   pendingFocus = '#rec-edit-amount';
   render();
 }
 function stopRecurringEdit(){
+  clearFields(REC_EDIT_FIELDS);
   const id = editingRecurringId;
   editingRecurringId = null;
   pendingFocus = id ? `[data-edit-recurring="${CSS.escape(id)}"]` : null;

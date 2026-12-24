@@ -17,7 +17,7 @@ A budget tracker built with vanilla HTML, CSS and JavaScript. There is no build 
 - **Daily**: a calendar with each day's entries
 - **Savings goals**: targets with deadlines and a contribution history
 - **Export and backup**: JSON backup and restore, CSV, Excel and a printable report
-- **Light and dark theme**
+- **Darkwave design**, with a dark theme by default and a light one
 
 ## Run it
 
