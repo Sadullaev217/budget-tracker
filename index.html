@@ -3,7 +3,37 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ledger — Budget Tracker</title>
+<title>The Ledger: free budget tracker with charts and savings goals</title>
+<meta name="description" content="Free budget tracker for your phone and computer. Log income and spending, set monthly budgets, follow charts and save toward goals. Try the demo without an account.">
+<link rel="canonical" href="https://sadullaev217.github.io/budget-tracker/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="The Ledger">
+<meta property="og:url" content="https://sadullaev217.github.io/budget-tracker/">
+<meta property="og:title" content="The Ledger: free budget tracker with charts and savings goals">
+<meta property="og:description" content="Free budget tracker for your phone and computer. Log income and spending, set monthly budgets, follow charts and save toward goals. Try the demo without an account.">
+<meta property="og:image" content="https://sadullaev217.github.io/budget-tracker/docs/preview.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The Ledger budget tracker with balances and spending charts">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  "name": "The Ledger",
+  "url": "https://sadullaev217.github.io/budget-tracker/",
+  "description": "Free budget tracker for your phone and computer. Log income and spending, set monthly budgets, follow charts and save toward goals. Try the demo without an account.",
+  "image": "https://sadullaev217.github.io/budget-tracker/docs/preview.jpg",
+  "applicationCategory": "FinanceApplication",
+  "operatingSystem": "Any",
+  "browserRequirements": "Requires JavaScript",
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  }
+}
+</script>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#08060D">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -22,9 +52,14 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&family=Pirata+One&display=swap">
-<link rel="stylesheet" href="style.css?v=34">
+<link rel="stylesheet" href="style.css?v=35">
 </head>
 <body>
+<noscript>
+  <h1>The Ledger</h1>
+  <p>Free budget tracker for your phone and computer. Log income and spending, set monthly budgets, follow charts and save toward goals. Try the demo without an account.</p>
+  <p>The app needs JavaScript to run.</p>
+</noscript>
 <div class="app" id="app">
   <div class="loading" id="loading">Loading…</div>
 </div>
@@ -33,16 +68,17 @@
 
 <!-- ?v= keeps scripts in step after a deploy (Pages caches assets for 10 min). Bump on release. -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.min.js"></script>
-<script src="lib.js?v=34"></script>
-<script src="sync.js?v=34"></script>
-<script src="supabase.js?v=34"></script>
-<script src="auth.js?v=34"></script>
-<script src="chart.js?v=34"></script>
-<script src="calendar.js?v=34"></script>
-<script src="transactions.js?v=34"></script>
-<script src="goals.js?v=34"></script>
-<script src="overview.js?v=34"></script>
-<script src="app.js?v=34"></script>
+<script src="lib.js?v=35"></script>
+<script src="sync.js?v=35"></script>
+<script src="demo.js?v=35"></script>
+<script src="supabase.js?v=35"></script>
+<script src="auth.js?v=35"></script>
+<script src="chart.js?v=35"></script>
+<script src="calendar.js?v=35"></script>
+<script src="transactions.js?v=35"></script>
+<script src="goals.js?v=35"></script>
+<script src="overview.js?v=35"></script>
+<script src="app.js?v=35"></script>
 <script>
 if('serviceWorker' in navigator){
   navigator.serviceWorker.register('sw.js').then(function(reg){
@@ -50,24 +86,26 @@ if('serviceWorker' in navigator){
       var newSW = reg.installing;
       if(!newSW) return;
       newSW.addEventListener('statechange', function(){
-        if(newSW.state === 'installed' && navigator.serviceWorker.controller){
-          showUpdateBanner(reg);
-        }
+        if(newSW.state === 'installed' && navigator.serviceWorker.controller) checkVersion();
       });
     });
   });
-  navigator.serviceWorker.addEventListener('controllerchange', function(){
-    window.location.reload();
-  });
 }
-function showUpdateBanner(reg){
+// The page may already be the new version, since files come from the network first.
+function checkVersion(){
+  var version = /\?v=(\d+)/;
+  fetch('./', { cache: 'no-store' }).then(function(res){ return res.text(); }).then(function(html){
+    var latest = version.exec(html), current = version.exec(document.querySelector('script[src*="?v="]').src);
+    if(latest && latest[1] !== current[1]) showUpdateBanner();
+  }).catch(function(){});
+}
+function showUpdateBanner(){
+  if(document.querySelector('.update-banner')) return;
   var bar = document.createElement('div');
   bar.className = 'update-banner';
   bar.innerHTML = 'A new version is available. <button type="button" id="update-btn">Update now</button>';
   document.body.prepend(bar);
-  document.getElementById('update-btn').addEventListener('click', function(){
-    if(reg.waiting) reg.waiting.postMessage('skipWaiting');
-  });
+  document.getElementById('update-btn').addEventListener('click', function(){ window.location.reload(); });
 }
 </script>
 </body>

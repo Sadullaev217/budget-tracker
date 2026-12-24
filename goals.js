@@ -36,11 +36,12 @@ function renderGoals(){
         ${(g.contributions && g.contributions.length) ? `
         <details class="goal-history">
           <summary>History (${g.contributions.length})</summary>
-          <ul class="contrib-list">${g.contributions.slice(-5).reverse().map(c => `<li><span>${c.date}</span><span>+${fmt(c.amount)}</span></li>`).join('')}${g.contributions.length > 5 ? `<li class="contrib-more">…and ${g.contributions.length - 5} earlier</li>` : ''}</ul>
+          <ul class="contrib-list">${g.contributions.slice(-5).reverse().map(c => `<li><span>${c.date}</span><span${c.amount < 0 ? ' class="taken"' : ''}>${c.amount < 0 ? '-' : '+'}${fmt(Math.abs(c.amount))}</span></li>`).join('')}${g.contributions.length > 5 ? `<li class="contrib-more">…and ${g.contributions.length - 5} earlier</li>` : ''}</ul>
         </details>` : ''}
         <div class="goal-actions">
-          <input type="number" min="0" step="0.01" placeholder="Amount" inputmode="decimal" id="contrib-${g.id}" aria-label="Amount to add to ${escapeHtml(g.name)}">
+          <input type="number" min="0" step="0.01" placeholder="Amount" inputmode="decimal" id="contrib-${g.id}" aria-label="Amount for ${escapeHtml(g.name)}">
           <button class="btn ghost" data-contribute="${g.id}">Add funds</button>
+          ${g.saved > 0 ? `<button class="btn ghost" data-contribute="${g.id}" data-take>Take out</button>` : ''}
         </div>
       </div>
     `;
@@ -107,10 +108,13 @@ function attachGoalHandlers(){
     btn.addEventListener('click', () => {
       const id = btn.dataset.contribute;
       const input = document.getElementById(`contrib-${id}`);
-      if(!validateFields([[input, amountError(input.value), input.closest('.goal-actions')]])) return;
+      const taking = 'take' in btn.dataset;
+      const saved = state.goals.find(g => g.id === id).saved;
       const amount = toCents(input.value);
+      const problem = amountError(input.value) || (taking && amount > saved ? `You can take out up to ${fmt(saved)}.` : '');
+      if(!validateFields([[input, problem, input.closest('.goal-actions')]])) return;
       clearFields([`contrib-${id}`]);
-      contributeToGoal(id, amount);
+      contributeToGoal(id, taking ? -amount : amount);
     });
   });
 

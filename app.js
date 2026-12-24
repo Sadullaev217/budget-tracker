@@ -40,6 +40,7 @@ let authError = '';
 let authMessage = '';
 let syncStatus = 'synced';
 let loadFailed = false;
+let demo = false;   // sample data, no account, nothing saved
 
 // localISO, toCents, fmt, escapeHtml, migrateData, sumTotals, sumDay and
 // monthlyExpenseSeries live in lib.js (loaded first, and unit-tested).
@@ -74,7 +75,23 @@ function fmt(cents){ return formatMoney(cents, userCurrency()); }
 
 // Auth (Supabase signIn, signUp, renderAuthScreen, attachAuthHandlers) → auth.js
 
+function startDemo(){
+  demo = true;
+  currentUser = 'Demo';
+  state = demoState(new Date());
+  generateRecurring();
+  activeTab = 'overview';
+  overviewRange = new Date().getDate() < 10 ? 'lastmonth' : 'month';
+  render();
+  window.scrollTo(0, 0);
+}
+// Reloading drops the sample data and brings back a signed-in user, if there is one.
+function leaveDemo(signUp){
+  window.location.href = window.location.pathname + (signUp ? '?signup' : '');
+}
+
 async function signOut(){
+  if(demo){ leaveDemo(); return; }
   sync.close();
   loadFailed = false;
   // Without a connection supabase-js keeps the session, so remove it here.
@@ -166,7 +183,7 @@ const sync = createSync({
 
 // Pick up other devices' changes, and send unsent ones, on return to the app.
 function refreshFromCloud(){
-  if(!currentUser) return;
+  if(!currentUser || demo) return;
   if(loadFailed) retryLoad();
   else sync.flush(true);
 }
@@ -265,7 +282,7 @@ async function restoreSession(){
 }
 
 function save(){
-  if(!currentUser || loadFailed) return;
+  if(!currentUser || loadFailed || demo) return;
   state.v = DATA_VERSION;
   sync.save();
 }
@@ -534,12 +551,13 @@ function render(){
       <div class="header-actions">
         <div>
           <div class="today">${today}</div>
-          <div class="signed-in-as">signed in as <strong>${escapeHtml(currentUser)}</strong> <span class="sync-dot" id="sync-dot" role="img"></span></div>
+          <div class="signed-in-as">${demo ? 'demo with sample data' : `signed in as <strong>${escapeHtml(currentUser)}</strong> <span class="sync-dot" id="sync-dot" role="img"></span>`}</div>
         </div>
         <button type="button" class="theme-toggle" id="theme-toggle" aria-label="${isDark ? 'Switch to light mode' : 'Switch to dark mode'}">${isDark ? SUN_ICON : MOON_ICON}</button>
-        <button type="button" class="btn ghost" id="sign-out-btn" style="padding:9px 16px; font-size:0.78rem;">Sign out</button>
+        <button type="button" class="btn ghost" id="sign-out-btn" style="padding:9px 16px; font-size:0.78rem;">${demo ? 'Exit demo' : 'Sign out'}</button>
       </div>
     </div>
+    ${demo ? '<div class="demo-note"><span>You are looking at sample data. Try anything you like, nothing is saved.</span> <button type="button" class="link-btn" id="demo-signup-btn">Create a free account</button></div>' : ''}
     <nav class="tabs" aria-label="Sections">
       <button type="button" class="tab ${activeTab==='overview'?'active':''}" data-tab="overview" ${activeTab==='overview'?'aria-current="page"':''}>Overview</button>
       <button type="button" class="tab ${activeTab==='transactions'?'active':''}" data-tab="transactions" ${activeTab==='transactions'?'aria-current="page"':''}>Transactions</button>
@@ -556,6 +574,9 @@ function render(){
   if(themeBtn) themeBtn.addEventListener('click', toggleTheme);
   const signOutBtn = document.getElementById('sign-out-btn');
   if(signOutBtn) signOutBtn.addEventListener('click', signOut);
+
+  const demoSignupBtn = document.getElementById('demo-signup-btn');
+  if(demoSignupBtn) demoSignupBtn.addEventListener('click', () => leaveDemo(true));
 
   updateSyncDot();
 
@@ -782,7 +803,8 @@ document.addEventListener('keydown', (e) => {
   if(tab && ['overview','transactions','daily','goals'].includes(tab)) activeTab = tab;
   var type = params.get('type');
   if(type === 'income' || type === 'expense') txType = type;
+  if(params.has('signup')) authMode = 'signup';
   if(params.toString()) history.replaceState(null, '', window.location.pathname);
+  if(params.has('demo')) startDemo();
+  else restoreSession();
 })();
-
-restoreSession();

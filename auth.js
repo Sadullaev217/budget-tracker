@@ -120,14 +120,38 @@ function renderAuthScreen(){
   const backLink = (isReset || isNewPw)
     ? '<div class="auth-forgot"><button type="button" id="back-signin-btn" class="link-btn">&larr; Back to sign in</button></div>' : '';
 
+  const landing = !isReset && !isNewPw;
+  const intro = landing ? `
+      <section class="landing-intro">
+        <h1 class="auth-title">The Ledger</h1>
+        <p class="landing-lead">A free budget tracker that shows where your money goes.</p>
+        <p class="landing-text">Log income and spending, set monthly budgets and save toward goals. It works on your phone and your computer.</p>
+        <button type="button" class="btn" id="demo-btn">Try the demo</button>
+        <p class="landing-text">The demo uses sample data. You don't need an account.</p>
+      </section>` : '';
+  const features = landing ? `
+      <section class="landing-features">
+        <h2>What you can do with it</h2>
+        <ul>
+          <li><strong>See your spending.</strong> Charts by category, by month and by day.</li>
+          <li><strong>Keep to a budget.</strong> Set monthly limits and get a warning when you are close.</li>
+          <li><strong>Track every account.</strong> Cash, bank and credit card balances, with transfers between them.</li>
+          <li><strong>Save toward goals.</strong> Set a target and a date, and see how much to put aside each month.</li>
+          <li><strong>Skip the typing.</strong> Rent, pay and subscriptions repeat on their own.</li>
+          <li><strong>Take your data with you.</strong> Export to Excel or CSV, or download a full backup.</li>
+        </ul>
+        <img src="docs/screenshot.jpg" width="1280" height="900" loading="lazy" alt="The Ledger overview with balance, income, expenses, account balances and spending charts">
+      </section>` : '';
+
   return `
-    <div class="auth-wrap">
+    <main class="${landing ? 'landing' : 'auth-wrap'}">
+      ${intro}
       <div class="auth-card">
         <div class="auth-card-top">
           <button type="button" class="theme-toggle" id="theme-toggle" aria-label="${isDark ? 'Switch to light mode' : 'Switch to dark mode'}">${isDark ? SUN_ICON : MOON_ICON}</button>
         </div>
-        <h1 class="auth-title">The Ledger</h1>
-        <div class="auth-tagline">${isReset ? 'reset your password' : isNewPw ? 'choose a new password' : 'income, expenses & savings, kept in order'}</div>
+        ${landing ? '' : `<h1 class="auth-title">The Ledger</h1>
+        <div class="auth-tagline">${isReset ? 'reset your password' : 'choose a new password'}</div>`}
         ${tabs}
         <form id="auth-form" novalidate>
           ${formBody}
@@ -138,13 +162,17 @@ function renderAuthScreen(){
         ${forgot}
         ${backLink}
       </div>
-    </div>
+      ${features}
+    </main>
   `;
 }
 
 function attachAuthHandlers(){
   const themeBtn = document.getElementById('theme-toggle');
   if(themeBtn) themeBtn.addEventListener('click', toggleTheme);
+
+  const demoBtn = document.getElementById('demo-btn');
+  if(demoBtn) demoBtn.addEventListener('click', startDemo);
 
   document.querySelectorAll('[data-authmode]').forEach(btn => {
     btn.addEventListener('click', () => { authMode = btn.dataset.authmode; authError = ''; authMessage = ''; render(); });

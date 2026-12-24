@@ -180,9 +180,10 @@ function renderOverview(){
     trendText = `${fmt(thisMonthExp)} spent so far this month.`;
   }
 
-  const chartSeries = monthlyExpenseSeries(filtered, now);
-  const ieSeries = monthlyIncomeExpenseSeries(filtered, now);
-  const balSeries = balanceOverTime(filtered, now);
+  // These charts always show the last six months, whatever period is picked.
+  const chartSeries = monthlyExpenseSeries(acctFiltered, now);
+  const ieSeries = monthlyIncomeExpenseSeries(acctFiltered, now);
+  const balSeries = balanceOverTime(acctFiltered, now);
   const hasBudgets = Object.keys(budgets).some(k => budgets[k] > 0);
 
   let rangeLabel = RANGES.find(r => r.key === overviewRange).label;

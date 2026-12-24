@@ -1,5 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="96" fill="#0f172a"/>
-  <text x="256" y="340" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="700" font-size="280" fill="#3b82f6">L</text>
-  <circle cx="380" cy="140" r="40" fill="#22c55e"/>
+  <defs>
+    <radialGradient id="haze" cx="0.2" cy="0.1" r="1"><stop offset="0" stop-color="#3A1A6E"/><stop offset="0.65" stop-color="#08060D"/></radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="72" fill="url(#haze)"/>
+  <g fill="#C9A8FF">
+    <path d="M150 128 L206 84 L262 128 L240 150 V330 L196 372 L172 348 V150 Z"/>
+    <path d="M168 372 L212 328 L262 352 L330 318 L372 356 L300 424 L236 396 L196 420 Z"/>
+  </g>
+  <path d="M340 128 L378 166 L340 204 L302 166 Z" fill="#3DE0C8"/>
 </svg>

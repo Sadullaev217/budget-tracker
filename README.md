@@ -2,7 +2,9 @@
 
 A budget tracker built with vanilla HTML, CSS and JavaScript. There is no build step. Accounts and cloud storage run on [Supabase](https://supabase.com/).
 
-**Live demo:** https://sadullaev217.github.io/budget-tracker/
+**Open the app:** https://sadullaev217.github.io/budget-tracker/
+
+**Try it with sample data, no account needed:** https://sadullaev217.github.io/budget-tracker/?demo
 
 ![Overview tab in dark mode: balance, income and expense tiles, spending by category and expenses by month](docs/screenshot.jpg)
 
@@ -15,13 +17,13 @@ A budget tracker built with vanilla HTML, CSS and JavaScript. There is no build 
 - **Budgets**: monthly limits per category, with optional carry-over of unspent money
 - **Recurring entries**: weekly, every two weeks, monthly or yearly, with optional bill reminders as browser notifications
 - **Daily**: a calendar with each day's entries
-- **Savings goals**: targets with deadlines and a contribution history
+- **Savings goals**: targets with deadlines and a history of money added and taken out
 - **Export and backup**: JSON backup and restore, CSV, Excel and a printable report
 - **Darkwave design**, with a dark theme by default and a light one
 
 ## Run it
 
-Use the live demo, or clone the repo and serve the folder:
+Use the live site, or clone the repo and serve the folder:
 
 ```bash
 py -3 -m http.server 8944
@@ -29,7 +31,7 @@ py -3 -m http.server 8944
 
 Use `python3` in place of `py -3` on macOS or Linux. Then open http://localhost:8944.
 
-A clone connects to the same Supabase project as the live demo. To use your own project, run this in its SQL editor, then put its URL and publishable key in `supabase.js`:
+A clone connects to the same Supabase project as the live site. To use your own project, run this in its SQL editor, then put its URL and publishable key in `supabase.js`:
 
 ```sql
 create table user_data (
@@ -70,13 +72,14 @@ Importing a backup replaces the ledger on every device. The JSON backup on the T
 - `style.css`: all styles, with light and dark themes as CSS custom properties
 - `lib.js`: pure helpers for money, dates, totals, imports and exports
 - `sync.js`: merging and upload logic, with no direct network or storage access
+- `demo.js`: sample data for the demo, which saves nothing
 - `supabase.js`: Supabase project settings
 - `auth.js`: sign-in, sign-up and password reset
 - `app.js`: state, saving and page rendering
 - `overview.js`, `transactions.js`, `calendar.js`, `goals.js`: one file per tab
 - `chart.js`: SVG charts
 - `sw.js`, `manifest.json`: installable app support
-- `tests/`: unit tests for `lib.js` and `sync.js`, and a check that the offline file list is complete
+- `tests/`: unit tests for `lib.js` and `sync.js`, and checks on the demo data, the offline file list and the search tags
 
 ## Tests
 

@@ -19,3 +19,15 @@ test('all local files in the page have the same version', () => {
   const versions = new Set([...read('index.html').matchAll(/\?v=(\d+)/g)].map(m => m[1]));
   assert.equal(versions.size, 1);
 });
+
+test('search tags, sitemap and preview image agree with each other', () => {
+  const page = read('index.html');
+  const canonical = page.match(/rel="canonical" href="([^"]+)"/)[1];
+  const about = JSON.parse(page.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
+  assert.equal(about.url, canonical);
+  assert.ok(read('sitemap.xml').includes('<loc>' + canonical + '</loc>'));
+  const image = page.match(/property="og:image" content="([^"]+)"/)[1];
+  assert.ok(fs.existsSync(path.join(__dirname, '..', image.replace(canonical, ''))));
+  assert.ok(page.match(/<title>([^<]+)</)[1].length <= 65);
+  assert.ok(page.match(/name="description" content="([^"]+)"/)[1].length <= 165);
+});
