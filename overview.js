@@ -179,13 +179,18 @@ function renderOverview(){
     rangeLabel = customRange.from || customRange.to || 'Custom';
   }
 
+  // --chars lets the stylesheet shrink a long amount to fit its tile.
+  const amount = (cents, cls = '') => {
+    const text = fmt(cents);
+    return `<div class="tile-amount ${cls}" style="--chars:${text.length}">${text}</div>`;
+  };
   const tileHtml = {
     balance: `<div class="tile-label">Balance <span class="tile-range">${escapeHtml(rangeLabel)}</span></div>
-      <div class="tile-amount ${balClass}">${fmt(t.balance)}</div>`,
+      ${amount(t.balance, balClass)}`,
     income: `<div class="tile-label">Income <span class="tile-range">${escapeHtml(rangeLabel)}</span></div>
-      <div class="tile-amount">${fmt(t.income)}</div>`,
+      ${amount(t.income)}`,
     expense: `<div class="tile-label">Expenses <span class="tile-range">${escapeHtml(rangeLabel)}</span></div>
-      <div class="tile-amount">${fmt(t.expense)}</div>`,
+      ${amount(t.expense)}`,
     stats: `<h2>Quick stats</h2>
       <div class="stat-row"><span>Transactions</span><span>${txCount}</span></div>
       <div class="stat-row"><span>Avg daily spend</span><span>${fmt(avgDaily)}</span></div>

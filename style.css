@@ -220,6 +220,7 @@ body{
 .tile-balance{ display:flex; flex-direction:column; justify-content:center; }
 .tile-income, .tile-expense{ grid-column: span 1; }
 .tile-burndown, .tile-goals{ grid-column: 1 / -1; }
+.tile-balance, .tile-income, .tile-expense{ container-type: inline-size; }
 
 /* Rearranging tiles */
 .layout-actions{ display:flex; justify-content:flex-end; gap: 16px; margin-bottom: 4px; }
@@ -273,14 +274,17 @@ body{
   font-family: 'IBM Plex Mono', monospace;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
-  font-size: 2.4rem;
+  --size: 2.4rem;
+  /* Plex Mono characters are 0.6em wide */
+  font-size: min(var(--size), calc(100cqi / var(--chars, 10) / 0.6));
+  white-space: nowrap;
   line-height: 1.1;
   letter-spacing: -0.01em;
 }
 .tile-amount.negative{ color: var(--expense); }
 .tile-amount.positive{ color: var(--navy); }
-.tile-income .tile-amount{ font-size: 1.5rem; color: var(--income); }
-.tile-expense .tile-amount{ font-size: 1.5rem; color: var(--expense); }
+.tile-income .tile-amount{ --size: 1.5rem; color: var(--income); }
+.tile-expense .tile-amount{ --size: 1.5rem; color: var(--expense); }
 
 .tile h2{
   font-family: 'IBM Plex Sans', sans-serif;
@@ -759,6 +763,10 @@ input[aria-invalid="true"]{ border-color: var(--expense-text); }
 }
 .signed-in-as strong{ color: var(--text-dim); font-weight: 600; }
 
+@media (max-width: 900px){
+  .tile-balance{ grid-column: 1 / -1; }
+  .tile-income, .tile-expense{ grid-column: span 2; }
+}
 @media (max-width: 640px){
   .bento-grid{
     grid-template-columns: minmax(0, 1fr);
@@ -767,7 +775,7 @@ input[aria-invalid="true"]{ border-color: var(--expense-text); }
   .goal-grid{ grid-template-columns: 1fr; }
 }
 @media (max-width: 480px){
-  .tile-amount{ font-size: 1.9rem; }
+  .tile-amount{ --size: 1.9rem; }
   .header{ flex-direction: column; align-items: flex-start; gap: 6px; }
   .header .today{ text-align: left; }
   .calendar-grid{ gap: 4px; }
