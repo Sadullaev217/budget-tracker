@@ -447,3 +447,42 @@ test('monthlyCategorySeries folds small categories without losing spend', () => 
   assert.deepEqual(series.map(s => s.cat), ['A', 'B', REST_LABEL]);
   assert.equal(series.reduce((sum, s) => sum + s.values[5], 0), cols[5].total);
 });
+
+test('parseBackup restores everything the app stores', () => {
+  const backup = {
+    v: DATA_VERSION,
+    transactions: [
+      { ...SPLIT_TX, account: 'Bank', tags: ['bulk', 'home'] },
+      { id: 'f', type: 'expense', amount: 1370, category: 'Food', date: '2026-10-06', note: '', account: 'Cash', currency: 'EUR', originalAmount: 1000 }
+    ],
+    goals: [{ id: 'g', name: 'Trip', target: 100000, saved: 2500, linkedCategory: 'Gift', deadline: '2027-06-01', contributions: [{ date: '2026-10-01', amount: 2500 }] }],
+    recurring: [{ id: 'r', type: 'income', amount: 100, category: 'Salary', note: '', frequency: 'biweekly', startDate: '2026-10-02', activeFrom: '2026-10-10' }],
+    recurringGenerated: { 'r:2026-10-16': true },
+    trash: [{ id: 'd', type: 'expense', amount: 300, category: 'Other', date: '2026-10-03', note: 'Oops', account: 'Bank', _deletedAt: '2026-10-04T10:00:00.000Z' }],
+    settings: {
+      currency: 'CAD', theme: 'dark', budgets: { Food: 50000 }, customExpenseCats: ['Pets'], customIncomeCats: ['Rent'],
+      accounts: ['Bank', 'Cash', 'Visa'], tileOrder: ['goals', 'balance'], budgetCarryOver: true, billReminders: false, onboarded: true,
+      templates: [{ type: 'expense', category: 'Food', note: 'Coffee', amount: 450, account: 'Visa', tags: ['cafe'] }]
+    }
+  };
+  const { data, error } = parseBackup(JSON.parse(JSON.stringify(backup)));
+  assert.equal(error, undefined);
+  assert.deepEqual(data, backup);
+});
+
+test('parseBackup drops malformed optional fields instead of storing them', () => {
+  const bad = '"><img src=x onerror=alert(1)>';
+  const { data } = parseBackup({
+    v: 2,
+    transactions: [{ id: bad, type: 'expense', amount: 100, category: 'Food', date: '2026-10-01', tags: 'nope', currency: 'BTC', originalAmount: 5 }],
+    goals: [{ id: 'g', name: 'x', target: 1, saved: 0, deadline: bad, contributions: [{ date: bad, amount: 1 }, null] }],
+    recurring: [null, { id: bad, type: bad, amount: 1 }],
+    trash: [{ type: 'expense', amount: 1, date: '2026-10-01', _deletedAt: 'whenever' }, null],
+    settings: { theme: bad, templates: [null, { type: 'expense', amount: -5 }], accounts: 'Bank', onboarded: 'yes' }
+  });
+  assert.deepEqual(data.transactions, [{ id: '', type: 'expense', amount: 100, category: 'Food', date: '2026-10-01', note: '' }]);
+  assert.deepEqual(data.goals, [{ id: 'g', name: 'x', target: 1, saved: 0, contributions: [] }]);
+  assert.deepEqual(data.recurring, [{ id: '', type: 'expense', amount: 1 }]);
+  assert.deepEqual(data.trash, []);
+  assert.deepEqual(data.settings, { templates: [] });
+});

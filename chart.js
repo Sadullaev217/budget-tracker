@@ -1,6 +1,27 @@
 // Charts: bar chart (monthly expenses) and donut chart (category breakdown).
 // Globals used: state, userCurrency, fmt, formatMoneyCompact, escapeHtml.
 
+// Geometry for a half-width tile, drawn at its real pixel size so label sizes are
+// the same on every screen. Labels shrink a little when the month columns get narrow.
+function chartFrame(columns){
+  const page = Math.min(900, window.innerWidth - 32);
+  const W = Math.max(220, (window.innerWidth <= 640 ? page : (page - 16) / 2) - 50);
+  const slot = W / columns;
+  const font = Math.max(9, Math.min(15, slot / 3.9));
+  const fits = text => text.length * font * 0.6 <= slot - 3;   // Plex Mono is 0.6em wide
+  return {
+    W, slot, font, fits,
+    x: i => slot * i + slot / 2,
+    // Drops the year when "Sept 26" won't fit; tooltips and aria-labels keep it.
+    month: label => fits(label) ? label : label.split(' ')[0],
+    money: cents => {
+      const round = unit => formatMoneyCompact(Math.round(cents / unit) * unit, userCurrency());
+      const text = Math.abs(cents) < 100000 ? round(100) : formatMoneyCompact(cents, userCurrency());
+      return fits(text) || Math.abs(cents) < 1000000 ? text : round(100000);
+    }
+  };
+}
+
 function renderChart(series){
   if(series.every(s => s.total === 0)){
     const anyExpenses = state.transactions.some(t => t.type === 'expense');
@@ -8,22 +29,16 @@ function renderChart(series){
       ? 'No expenses in the last 6 months.'
       : 'No expenses logged yet. Add one from the Transactions tab.'}</div>`;
   }
-  const W = Math.max(260, Math.min(900, window.innerWidth - 32) - 50), H = 190;
-  const padTop = 28, padBottom = 28, padSide = 8;
-  const plotW = W - padSide*2;
-  const plotH = H - padTop - padBottom;
+  const f = chartFrame(series.length), H = 190;
+  const padTop = 24, baselineY = H - 26;
   const max = Math.max(...series.map(s => s.total), 1);
-  const n = series.length;
-  const slot = plotW / n;
-  const barW = Math.min(28, slot * 0.5);
-  const baselineY = H - padBottom;
-  const compact = slot < 72;
-  const shortAmt = cents => formatMoneyCompact(cents, userCurrency());
+  const barW = Math.min(28, f.slot * 0.5);
+  const exact = series.every(s => f.fits(fmt(s.total)));
 
   const bars = series.map((s, i) => {
-    const cx = padSide + slot * i + slot / 2;
+    const cx = f.x(i);
     const x = cx - barW / 2;
-    const h = max > 0 ? (s.total / max) * plotH : 0;
+    const h = (s.total / max) * (baselineY - padTop);
     const y = baselineY - h;
     const r = Math.min(4, h);
     const path = h > 0
@@ -32,10 +47,10 @@ function renderChart(series){
     const valueText = fmt(s.total);
     return `
       <g class="chart-bar-group" tabindex="0" role="img" aria-label="${s.label}: ${valueText}" data-month="${s.label}" data-month-key="${s.key}" data-value="${valueText}" data-cx="${cx}" data-top="${y}" style="cursor:pointer">
-        <text class="chart-value-label" x="${cx}" y="${Math.max(y-6, 12)}" text-anchor="middle">${compact ? shortAmt(s.total) : valueText}</text>
+        <text class="chart-value-label" x="${cx}" y="${y - 7}" text-anchor="middle">${exact ? valueText : f.money(s.total)}</text>
         <path class="chart-bar" d="${path}"></path>
-        <text class="chart-axis-label" x="${cx}" y="${H-8}" text-anchor="middle" aria-hidden="true">${s.label}</text>
-        <rect class="chart-hit" x="${padSide + slot*i}" y="${padTop}" width="${slot}" height="${plotH+padBottom}"></rect>
+        <text class="chart-axis-label" x="${cx}" y="${H-8}" text-anchor="middle" aria-hidden="true">${f.month(s.label)}</text>
+        <rect class="chart-hit" x="${f.slot * i}" y="0" width="${f.slot}" height="${H}"></rect>
       </g>
     `;
   }).join('');
@@ -43,8 +58,8 @@ function renderChart(series){
   return `
     <h2>Expenses by month</h2>
     <div class="chart-wrap">
-      <svg class="chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
-        <line class="chart-baseline" x1="${padSide}" y1="${baselineY}" x2="${W-padSide}" y2="${baselineY}"></line>
+      <svg class="chart-svg" viewBox="0 0 ${f.W} ${H}" style="--chart-font:${f.font}px">
+        <line class="chart-baseline" x1="0" y1="${baselineY}" x2="${f.W}" y2="${baselineY}"></line>
         ${bars}
       </svg>
       <div class="chart-tooltip" id="chart-tooltip"></div>
@@ -77,7 +92,7 @@ function renderCategoryChart(byCategory){
   ).join('');
   return `
     <div class="cat-chart-wrap">
-      <svg viewBox="0 0 180 180" class="cat-chart-svg">${slices.map(s => s.path).join('')}<circle cx="${cx}" cy="${cy}" r="40" fill="var(--card-bg)"/><text x="${cx}" y="${cy + 5}" text-anchor="middle" fill="var(--fg)" font-size="13" font-weight="600">${formatMoneyCompact(total, userCurrency())}</text></svg>
+      <svg viewBox="0 0 180 180" class="cat-chart-svg">${slices.map(s => s.path).join('')}<circle cx="${cx}" cy="${cy}" r="40" fill="var(--surface)"/><text x="${cx}" y="${cy + 5}" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="600">${formatMoneyCompact(total, userCurrency())}</text></svg>
       <div class="chart-legend">${legend}</div>
     </div>`;
 }
@@ -87,21 +102,17 @@ function renderIncomeExpenseChart(series){
   if(!hasData){
     return `<h2>Income vs. Expenses</h2><div class="empty">Not enough data yet. Add some transactions first.</div>`;
   }
-  const W = Math.max(260, Math.min(900, window.innerWidth - 32) - 50), H = 210;
-  const padTop = 32, padBottom = 28, padSide = 8;
-  const plotW = W - padSide*2, plotH = H - padTop - padBottom;
+  const f = chartFrame(series.length), H = 224;
+  const padTop = 48, baselineY = H - 26;
+  const plotH = baselineY - padTop;
   const max = Math.max(...series.map(s => Math.max(s.income, s.expense)), 1);
-  const n = series.length;
-  const slot = plotW / n;
-  const barW = Math.min(14, slot * 0.28);
+  const barW = Math.min(14, f.slot * 0.28);
   const gap = Math.min(4, barW * 0.3);
-  const baselineY = H - padBottom;
-  const shortAmt = cents => formatMoneyCompact(cents, userCurrency());
 
   const bars = series.map((s, i) => {
-    const cx = padSide + slot * i + slot / 2;
-    const hInc = max > 0 ? (s.income / max) * plotH : 0;
-    const hExp = max > 0 ? (s.expense / max) * plotH : 0;
+    const cx = f.x(i);
+    const hInc = (s.income / max) * plotH;
+    const hExp = (s.expense / max) * plotH;
     const rInc = Math.min(4, hInc), rExp = Math.min(4, hExp);
     const xInc = cx - barW - gap/2, xExp = cx + gap/2;
     const yInc = baselineY - hInc, yExp = baselineY - hExp;
@@ -113,12 +124,12 @@ function renderIncomeExpenseChart(series){
       : `M${xExp},${baselineY} L${xExp+barW},${baselineY}`;
     return `
       <g class="ie-bar-group" tabindex="0" role="img" aria-label="${s.label}: income ${fmt(s.income)}, expenses ${fmt(s.expense)}" data-month="${s.label}" data-income="${fmt(s.income)}" data-expense="${fmt(s.expense)}" data-cx="${cx}" data-top="${Math.min(yInc, yExp)}">
-        <text class="chart-value-label" x="${xInc + barW/2}" y="${Math.max(yInc-4, 10)}" text-anchor="middle" fill="var(--income-text)" font-size="9">${s.income ? shortAmt(s.income) : ''}</text>
-        <path class="chart-bar income-bar" d="${pathInc}" fill="var(--income-text)" opacity="0.75"></path>
-        <text class="chart-value-label" x="${xExp + barW/2}" y="${Math.max(yExp-4, 10)}" text-anchor="middle" fill="var(--expense-text)" font-size="9">${s.expense ? shortAmt(s.expense) : ''}</text>
-        <path class="chart-bar expense-bar" d="${pathExp}" fill="var(--expense-text)" opacity="0.75"></path>
-        <text class="chart-axis-label" x="${cx}" y="${H-8}" text-anchor="middle" aria-hidden="true">${s.label}</text>
-        <rect class="chart-hit" x="${padSide + slot*i}" y="${padTop}" width="${slot}" height="${plotH+padBottom}"></rect>
+        <text class="chart-value-label income" x="${cx}" y="13" text-anchor="middle">${s.income ? f.money(s.income) : ''}</text>
+        <path class="chart-bar income-bar" d="${pathInc}"></path>
+        <text class="chart-value-label expense" x="${cx}" y="32" text-anchor="middle">${s.expense ? f.money(s.expense) : ''}</text>
+        <path class="chart-bar expense-bar" d="${pathExp}"></path>
+        <text class="chart-axis-label" x="${cx}" y="${H-8}" text-anchor="middle" aria-hidden="true">${f.month(s.label)}</text>
+        <rect class="chart-hit" x="${f.slot * i}" y="0" width="${f.slot}" height="${H}"></rect>
       </g>
     `;
   }).join('');
@@ -130,8 +141,8 @@ function renderIncomeExpenseChart(series){
       <span class="legend-dot" style="background:var(--expense-text);margin-left:12px;"></span> Expenses
     </div>
     <div class="chart-wrap ie-chart-wrap">
-      <svg class="chart-svg ie-chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
-        <line class="chart-baseline" x1="${padSide}" y1="${baselineY}" x2="${W-padSide}" y2="${baselineY}"></line>
+      <svg class="chart-svg ie-chart-svg" viewBox="0 0 ${f.W} ${H}" style="--chart-font:${f.font}px">
+        <line class="chart-baseline" x1="0" y1="${baselineY}" x2="${f.W}" y2="${baselineY}"></line>
         ${bars}
       </svg>
       <div class="chart-tooltip" id="ie-chart-tooltip"></div>
@@ -144,20 +155,17 @@ function renderBalanceTrend(series){
   if(!hasData){
     return `<h2>Balance trend</h2><div class="empty">Your running balance will appear here once you have transactions across multiple months.</div>`;
   }
-  const W = Math.max(260, Math.min(900, window.innerWidth - 32) - 50), H = 180;
-  const padTop = 28, padBottom = 28, padLeft = 8, padRight = 8;
-  const plotW = W - padLeft - padRight, plotH = H - padTop - padBottom;
+  const f = chartFrame(series.length), H = 190;
+  const padTop = 32, plotH = H - 30 - padTop;
   const vals = series.map(s => s.balance);
   const minVal = Math.min(0, ...vals), maxVal = Math.max(0, ...vals);
   const range = maxVal - minVal || 1;
-  const n = series.length;
-  const slot = plotW / n;
 
   const toY = v => padTop + plotH - ((v - minVal) / range) * plotH;
   const zeroY = toY(0);
 
   const points = series.map((s, i) => ({
-    x: padLeft + slot * i + slot / 2,
+    x: f.x(i),
     y: toY(s.balance),
     ...s
   }));
@@ -166,25 +174,24 @@ function renderBalanceTrend(series){
   const areaPath = `${linePath} L${points[points.length-1].x},${zeroY} L${points[0].x},${zeroY} Z`;
 
   const dots = points.map(p => {
-    const cls = p.balance >= 0 ? 'net-positive' : 'net-negative';
     return `
       <g class="trend-point" tabindex="0" role="img" aria-label="${p.label}: ${fmt(Math.abs(p.balance))} ${p.balance >= 0 ? 'positive' : 'negative'}" data-month="${p.label}" data-value="${fmt(p.balance)}" data-cx="${p.x}" data-top="${p.y}">
-        <circle cx="${p.x}" cy="${p.y}" r="8" fill="#2563eb"></circle>
-        <text class="chart-value-label" x="${p.x}" y="${p.y - 16}" text-anchor="middle">${formatMoneyCompact(p.balance, userCurrency())}</text>
-        <rect class="chart-hit" x="${p.x - slot/2}" y="${padTop}" width="${slot}" height="${plotH + padBottom}"></rect>
+        <circle cx="${p.x}" cy="${p.y}" r="4.5" fill="#2563eb"></circle>
+        <text class="chart-value-label" x="${p.x}" y="13" text-anchor="middle">${f.money(p.balance)}</text>
+        <rect class="chart-hit" x="${p.x - f.slot / 2}" y="0" width="${f.slot}" height="${H}"></rect>
       </g>
     `;
   }).join('');
 
   const labels = points.map(p =>
-    `<text class="chart-axis-label" x="${p.x}" y="${H - 8}" text-anchor="middle">${p.label}</text>`
+    `<text class="chart-axis-label" x="${p.x}" y="${H - 8}" text-anchor="middle">${f.month(p.label)}</text>`
   ).join('');
 
   return `
     <h2>Balance trend</h2>
     <div class="chart-wrap trend-chart-wrap">
-      <svg class="chart-svg trend-chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
-        <line class="chart-baseline" x1="${padLeft}" y1="${zeroY}" x2="${W-padRight}" y2="${zeroY}" stroke-dasharray="4 3"></line>
+      <svg class="chart-svg trend-chart-svg" viewBox="0 0 ${f.W} ${H}" style="--chart-font:${f.font}px">
+        <line class="chart-baseline" x1="0" y1="${zeroY}" x2="${f.W}" y2="${zeroY}" stroke-dasharray="4 3"></line>
         <path d="${areaPath}" fill="#2563eb" opacity="0.12"></path>
         <path d="${linePath}" fill="none" stroke="#2563eb" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>
         ${dots}
@@ -302,12 +309,11 @@ function renderCategoryTrends(transactions, now){
   const { cols, series } = monthlyCategorySeries(transactions, now);
   if(!series.length) return '<h2>Category trends</h2><div class="empty">No expenses in the last 6 months.</div>';
   const color = cat => cat === REST_LABEL ? 'var(--text-dimmer)' : categoryColor(cat);
-  const W = window.innerWidth <= 640 ? 320 : 400, H = 230;
+  const f = chartFrame(cols.length), H = 230;
+  const { W, slot, x } = f;
   const padTop = 26, padBottom = 26;
-  const slot = W / cols.length;
   const max = Math.max(...cols.map(c => c.total));
   const baseY = H - padBottom;
-  const x = i => slot * i + slot / 2;
   const y = v => baseY - (v / max) * (baseY - padTop);
 
   let floor = cols.map(() => 0);
@@ -327,8 +333,8 @@ function renderCategoryTrends(transactions, now){
     return `
       <g class="stack-month" tabindex="0" role="img" aria-label="${escapeHtml(spoken)}" data-tip="${escapeHtml(tip)}" data-cx="${x(i)}" data-top="${y(c.total)}">
         <line class="stack-guide" x1="${x(i)}" x2="${x(i)}" y1="${y(c.total)}" y2="${baseY}"></line>
-        ${c.total ? `<text class="chart-small-label strong" x="${x(i)}" y="13" text-anchor="middle">${formatMoneyCompact(c.total, userCurrency())}</text>` : ''}
-        <text class="chart-small-label" x="${x(i)}" y="${H - 6}" text-anchor="middle">${c.label}</text>
+        ${c.total ? `<text class="chart-small-label strong" x="${x(i)}" y="13" text-anchor="middle">${f.money(c.total)}</text>` : ''}
+        <text class="chart-small-label" x="${x(i)}" y="${H - 6}" text-anchor="middle">${f.month(c.label)}</text>
         <rect class="chart-hit" x="${slot * i}" y="0" width="${slot}" height="${H}"></rect>
       </g>`;
   }).join('');
@@ -337,7 +343,7 @@ function renderCategoryTrends(transactions, now){
     <h2>Category trends</h2>
     <p class="card-help">Monthly spending by category, last 6 months.</p>
     <div class="chart-wrap stack-wrap">
-      <svg class="chart-svg" viewBox="0 0 ${W} ${H}">${areas}<line class="chart-baseline" x1="0" x2="${W}" y1="${baseY}" y2="${baseY}"></line>${months}</svg>
+      <svg class="chart-svg" viewBox="0 0 ${W} ${H}" style="--chart-font:${f.font}px">${areas}<line class="chart-baseline" x1="0" x2="${W}" y1="${baseY}" y2="${baseY}"></line>${months}</svg>
       <div class="chart-tooltip" id="stack-tooltip"></div>
     </div>
     <div class="stack-legend">${series.map(s => `<span class="chart-legend-item"><span class="legend-dot" style="background:${color(s.cat)}"></span>${escapeHtml(s.cat)}</span>`).join('')}</div>

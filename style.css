@@ -341,16 +341,20 @@ body{
 .chart-bar-group:focus-visible .chart-hit{ stroke: var(--focus); stroke-width: 2; }
 .chart-axis-label{
   font-family: 'IBM Plex Mono', monospace;
-  font-size: 24px;
+  font-size: var(--chart-font, 13px);
   fill: var(--text);
   font-weight: 600;
 }
 .chart-value-label{
   font-family: 'IBM Plex Mono', monospace;
-  font-size: 24px;
+  font-size: var(--chart-font, 13px);
   fill: var(--text);
   font-weight: 700;
 }
+.chart-value-label.income{ fill: var(--income-text); }
+.chart-value-label.expense{ fill: var(--expense-text); }
+.income-bar{ fill: var(--income-text); }
+.expense-bar{ fill: var(--expense-text); }
 .chart-baseline{ stroke: var(--border); stroke-width: 1; }
 .chart-tooltip{
   position: absolute;
@@ -827,7 +831,7 @@ input[aria-invalid="true"]{ border-color: var(--expense-text); }
 .burn-cat{ font-weight: 600; font-size: 0.88rem; }
 .burn-nums{ font-size: 0.82rem; opacity: 0.7; }
 .burn-row .bar-track{ position: relative; }
-.burn-marker{ position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--fg); opacity: 0.45; border-radius: 1px; }
+.burn-marker{ position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--text); opacity: 0.45; border-radius: 1px; }
 .burn-status{ font-size: 0.75rem; opacity: 0.6; margin-top: 3px; }
 .bar-fill.green{ background: var(--income-text); }
 .bar-fill.amber{ background: #fbbf24; }
@@ -942,7 +946,7 @@ input[aria-invalid="true"]{ border-color: var(--expense-text); }
 .heat-swatch{ width: 13px; height: 13px; border-radius: 3px; }
 
 /* Category trends */
-.chart-small-label{ font-family: 'IBM Plex Mono', monospace; font-size: 13px; fill: var(--text-dim); }
+.chart-small-label{ font-family: 'IBM Plex Mono', monospace; font-size: var(--chart-font, 13px); fill: var(--text-dim); }
 .chart-small-label.strong{ fill: var(--text); font-weight: 600; }
 .stack-area{ stroke: var(--surface); stroke-width: 1.5; stroke-linejoin: round; }
 .stack-guide{ stroke: var(--text); stroke-width: 1.5; opacity: 0; }

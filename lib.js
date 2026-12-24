@@ -65,6 +65,68 @@ function migrateData(data){
   return { data: out, changed: true };
 }
 
+// Backup files are outside input: each clean* helper copies only known fields and
+// drops values of the wrong shape. A new stored field has to be added here, or a
+// restore will lose it.
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const isPlainObject = x => !!x && typeof x === 'object' && !Array.isArray(x);
+// Ids end up in HTML attributes. An empty id is replaced on import.
+const cleanId = id => /^[\w-]+$/.test(String(id)) ? String(id) : '';
+function cleanTags(tags){ return Array.isArray(tags) ? tags.map(String).filter(Boolean) : []; }
+
+function cleanTransaction(t){
+  const tx = {
+    id: cleanId(t.id), type: t.type, amount: Math.round(Number(t.amount)),
+    category: String(t.category || 'Other'), date: String(t.date), note: String(t.note || '')
+  };
+  if(t.account) tx.account = String(t.account);
+  const tags = cleanTags(t.tags);
+  if(tags.length) tx.tags = tags;
+  if(CURRENCIES.includes(t.currency) && Number(t.originalAmount) > 0){
+    tx.currency = t.currency;
+    tx.originalAmount = Math.round(Number(t.originalAmount));
+  }
+  if(tx.type === 'expense' && Array.isArray(t.splits)){
+    const splits = t.splits.map(p => ({ category: String((p && p.category) || 'Other'), amount: Math.round(Number(p && p.amount)) }));
+    if(splits.every(p => p.amount > 0) && checkSplits(splits, tx.amount).ok) tx.splits = splits;
+  }
+  return tx;
+}
+
+function cleanGoal(g){
+  const goal = { id: cleanId(g.id), name: g.name, target: Math.round(Number(g.target)), saved: Math.round(Number(g.saved)) };
+  if(g.linkedCategory) goal.linkedCategory = String(g.linkedCategory);
+  if(ISO_DATE.test(String(g.deadline))) goal.deadline = g.deadline;
+  if(Array.isArray(g.contributions)){
+    goal.contributions = g.contributions
+      .filter(c => c && ISO_DATE.test(String(c.date)) && Number.isFinite(Number(c.amount)))
+      .map(c => ({ date: c.date, amount: Math.round(Number(c.amount)) }));
+  }
+  return goal;
+}
+
+function cleanSettings(raw){
+  const s = isPlainObject(raw) ? raw : {};
+  const out = {};
+  if(CURRENCIES.includes(s.currency)) out.currency = s.currency;
+  if(s.theme === 'light' || s.theme === 'dark') out.theme = s.theme;
+  if(isPlainObject(s.budgets)) out.budgets = s.budgets;
+  ['customExpenseCats', 'customIncomeCats', 'accounts', 'tileOrder'].forEach(k => { if(Array.isArray(s[k])) out[k] = s[k].map(String); });
+  ['budgetCarryOver', 'billReminders', 'onboarded'].forEach(k => { if(typeof s[k] === 'boolean') out[k] = s[k]; });
+  if(Array.isArray(s.templates)){
+    out.templates = s.templates
+      .filter(t => t && (t.type === 'income' || t.type === 'expense') && Number(t.amount) > 0)
+      .map(t => {
+        const tpl = { type: t.type, category: String(t.category || 'Other'), note: String(t.note || ''), amount: Math.round(Number(t.amount)) };
+        if(t.account) tpl.account = String(t.account);
+        const tags = cleanTags(t.tags);
+        if(tags.length) tpl.tags = tags;
+        return tpl;
+      });
+  }
+  return out;
+}
+
 // Validate a parsed backup file. Returns { data } (migrated to the current
 // version) or { error } with a message suitable for showing to the user.
 function parseBackup(obj){
@@ -72,7 +134,7 @@ function parseBackup(obj){
   if(!Array.isArray(obj.transactions) || !Array.isArray(obj.goals)) return { error: 'That file is not a Ledger backup (no transactions or goals list).' };
   if(typeof obj.v === 'number' && obj.v > DATA_VERSION) return { error: 'This backup was made by a newer version of the app.' };
   const okTx = t => t && typeof t === 'object' && (t.type === 'income' || t.type === 'expense')
-    && /^\d{4}-\d{2}-\d{2}$/.test(String(t.date)) && Number.isFinite(Number(t.amount));
+    && ISO_DATE.test(String(t.date)) && Number.isFinite(Number(t.amount));
   const okGoal = g => g && typeof g === 'object' && typeof g.name === 'string'
     && Number.isFinite(Number(g.target)) && Number.isFinite(Number(g.saved));
   const badTx = obj.transactions.findIndex(t => !okTx(t));
@@ -80,27 +142,21 @@ function parseBackup(obj){
   const badGoal = obj.goals.findIndex(g => !okGoal(g));
   if(badGoal >= 0) return { error: `Goal ${badGoal + 1} in the file is invalid.` };
   const { data } = migrateData(obj);
-  const settings = {};
-  if(obj.settings && CURRENCIES.includes(obj.settings.currency)) settings.currency = obj.settings.currency;
-  if(obj.settings && typeof obj.settings.budgets === 'object' && !Array.isArray(obj.settings.budgets)) settings.budgets = obj.settings.budgets;
-  if(obj.settings && Array.isArray(obj.settings.customExpenseCats)) settings.customExpenseCats = obj.settings.customExpenseCats.map(String);
-  if(obj.settings && Array.isArray(obj.settings.customIncomeCats)) settings.customIncomeCats = obj.settings.customIncomeCats.map(String);
-  if(obj.settings && Array.isArray(obj.settings.tileOrder)) settings.tileOrder = obj.settings.tileOrder.map(String);
-  data.transactions = data.transactions.map(t => {
-    const tx = {
-      id: String(t.id || ''), type: t.type, amount: Math.round(Number(t.amount)),
-      category: String(t.category || 'Other'), date: String(t.date), note: String(t.note || '')
-    };
-    if(tx.type === 'expense' && Array.isArray(t.splits)){
-      const splits = t.splits.map(p => ({ category: String((p && p.category) || 'Other'), amount: Math.round(Number(p && p.amount)) }));
-      if(splits.every(p => p.amount > 0) && checkSplits(splits, tx.amount).ok) tx.splits = splits;
-    }
-    return tx;
-  });
-  data.goals = data.goals.map(g => ({ id: String(g.id || ''), name: g.name, target: Math.round(Number(g.target)), saved: Math.round(Number(g.saved)) }));
-  const recurring = Array.isArray(data.recurring) ? data.recurring : [];
-  const recurringGenerated = (data.recurringGenerated && typeof data.recurringGenerated === 'object' && !Array.isArray(data.recurringGenerated)) ? data.recurringGenerated : {};
-  return { data: { v: DATA_VERSION, transactions: data.transactions, goals: data.goals, settings, recurring, recurringGenerated } };
+  const recurring = (Array.isArray(data.recurring) ? data.recurring : [])
+    .filter(isPlainObject)
+    .map(r => ({ ...r, id: cleanId(r.id), type: r.type === 'income' ? 'income' : 'expense' }));
+  const trash = (Array.isArray(data.trash) ? data.trash : [])
+    .filter(t => okTx(t) && !Number.isNaN(Date.parse(t._deletedAt)))
+    .map(t => ({ ...cleanTransaction(t), _deletedAt: new Date(t._deletedAt).toISOString() }));
+  return { data: {
+    v: DATA_VERSION,
+    transactions: data.transactions.map(cleanTransaction),
+    goals: data.goals.map(cleanGoal),
+    settings: cleanSettings(data.settings),
+    recurring,
+    recurringGenerated: isPlainObject(data.recurringGenerated) ? data.recurringGenerated : {},
+    trash
+  } };
 }
 
 // Flat rows for spreadsheet exports, oldest first. A split entry becomes one row per

@@ -763,8 +763,7 @@ async function importBackupFile(file){
     return;
   }
   if(!data.settings.currency && state.settings && state.settings.currency) data.settings.currency = state.settings.currency;
-  data.transactions.forEach(t => { if(!t.id) t.id = uid(); });
-  data.goals.forEach(g => { if(!g.id) g.id = uid(); });
+  [data.transactions, data.goals, data.recurring, data.trash].forEach(list => list.forEach(x => { if(!x.id) x.id = uid(); }));
   state = data;
   editingId = null;
   hideToast();
