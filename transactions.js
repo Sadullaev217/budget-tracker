@@ -10,6 +10,9 @@
 
 let editingId = null;
 let editingRecurringId = null;
+// Number of split rows shown in the new-entry and edit forms; 0 means not split.
+let splitCount = 0;
+let editSplitCount = 0;
 const EDIT_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
 
 function renderLedgerLine(tx){
@@ -23,12 +26,16 @@ function renderLedgerLine(tx){
     : `${sign}${fmt(tx.amount)}`;
   const tagHtml = tx.tags && tx.tags.length ? tx.tags.map(t => `<span class="tx-tag">#${escapeHtml(t)}</span>`).join('') : '';
   const acctHtml = tx.account ? `<span class="tx-tag acct-tag">${escapeHtml(tx.account)}</span>` : '';
+  const splitHtml = tx.splits && tx.splits.length
+    ? `<div class="split-tags">${tx.splits.map(s => `<span class="cat-tag split-tag">${escapeHtml(s.category)}: ${fmt(s.amount)}</span>`).join('')}</div>`
+    : '';
   return `
     <div class="ledger-line">
       <div class="info">
         <span class="desc">${label}</span>
-        <span class="cat-tag">${escapeHtml(tx.category)}</span>
+        ${tx.splits && tx.splits.length ? '<span class="cat-tag split-badge">Split</span>' : `<span class="cat-tag">${escapeHtml(tx.category)}</span>`}
         ${acctHtml}${tagHtml}
+        ${splitHtml}
       </div>
       <div class="right">
         <span class="amt ${tx.type}">${amtText}</span>
@@ -45,11 +52,60 @@ function categoryOptions(type, selected){
   return list.map(c => `<option value="${escapeHtml(c)}"${c === selected ? ' selected' : ''}>${escapeHtml(c)}</option>`).join('');
 }
 
+function renderSplitPanel(prefix, count, splits = []){
+  if(!count) return '';
+  const cats = expenseCats();
+  return `
+    <fieldset class="split-panel" id="${prefix}-split-panel">
+      <legend>Split across categories</legend>
+      ${Array.from({ length: count }, (_, i) => `
+      <div class="split-row">
+        <select id="${prefix}-split-cat-${i}" class="split-cat" aria-label="Category for part ${i + 1}">${categoryOptions('expense', splits[i] ? splits[i].category : cats[i % cats.length])}</select>
+        <input type="number" id="${prefix}-split-amt-${i}" class="split-amt" step="0.01" min="0" placeholder="0.00" inputmode="decimal" aria-label="Amount for part ${i + 1}" value="${splits[i] ? (splits[i].amount / 100).toFixed(2) : ''}">
+      </div>`).join('')}
+      <button type="button" class="link-btn" data-split-more="${prefix}">+ Add another category</button>
+      <div class="split-total" id="${prefix}-split-total" role="status"></div>
+    </fieldset>`;
+}
+// Rows left blank are ignored.
+function readSplits(prefix){
+  return Array.from(document.querySelectorAll(`#${prefix}-split-panel .split-row`))
+    .map(row => ({ category: row.querySelector('.split-cat').value, amount: toCents(row.querySelector('.split-amt').value) }))
+    .filter(p => p.amount > 0);
+}
+// Entry total in the user's own currency, which is what the parts must add up to.
+function formTotal(prefix){
+  const foreign = document.getElementById(`${prefix}-currency`).value !== userCurrency();
+  return toCents(document.getElementById(`${prefix}-${foreign ? 'equiv' : 'amount'}`).value) || 0;
+}
+function updateSplitTotal(prefix){
+  const el = document.getElementById(`${prefix}-split-total`);
+  if(!el) return true;
+  const splits = readSplits(prefix);
+  const { ok, diff } = checkSplits(splits, formTotal(prefix));
+  el.textContent = ok ? 'Parts add up to the total.'
+    : diff > 0 ? `${fmt(diff)} left to allocate.`
+    : diff < 0 ? `${fmt(-diff)} over the total.`
+    : 'Enter an amount for at least two categories.';
+  el.classList.toggle('match', ok);
+  el.classList.toggle('over', diff < 0);
+  return ok;
+}
+function splitsValid(prefix){
+  if(updateSplitTotal(prefix)) return true;
+  document.getElementById(`${prefix}-split-total`).classList.add('over');
+  document.getElementById(`${prefix}-split-amt-0`).focus();
+  return false;
+}
+function clearSplitFields(prefix){
+  clearFields(Array.from(document.querySelectorAll(`#${prefix}-split-panel [id]`)).map(el => el.id));
+}
+
 function renderEditForm(tx){
   const foreign = tx.currency && tx.currency !== userCurrency();
   const editAmt = foreign ? (tx.originalAmount / 100).toFixed(2) : (tx.amount / 100).toFixed(2);
   return `
-    <form class="ledger-line editing" id="edit-form" data-edit-form="${tx.id}" aria-label="Edit entry" novalidate>
+    <form class="ledger-line editing${editSplitCount ? ' entry-split' : ''}" id="edit-form" data-edit-form="${tx.id}" aria-label="Edit entry" novalidate>
       <div class="form-row">
         <div class="field">
           <label for="edit-type">Type</label>
@@ -66,7 +122,7 @@ function renderEditForm(tx){
           <label for="edit-currency">Currency</label>
           <select id="edit-currency">${CURRENCIES.map(c => `<option value="${c}"${c === (tx.currency || userCurrency()) ? ' selected' : ''}>${c}</option>`).join('')}</select>
         </div>
-        <div class="field">
+        <div class="field cat-field">
           <label for="edit-category">Category</label>
           <select id="edit-category">${categoryOptions(tx.type, tx.category)}</select>
         </div>
@@ -95,6 +151,10 @@ function renderEditForm(tx){
           <input type="text" id="edit-tags" value="${tx.tags ? tx.tags.map(t => '#' + t).join(' ') : ''}">
         </div>
       </div>
+      <div class="split-zone">
+        ${renderSplitPanel('edit', editSplitCount, tx.splits)}
+        <button type="button" class="link-btn" data-split-toggle="edit">${editSplitCount ? 'Use a single category' : 'Split across categories'}</button>
+      </div>
       <div class="edit-actions">
         <button type="submit" class="btn">Save</button>
         <button type="button" class="btn ghost" id="edit-cancel">Cancel</button>
@@ -106,6 +166,9 @@ function renderEditForm(tx){
 const EDIT_FIELDS = ['edit-type', 'edit-amount', 'edit-currency', 'edit-equiv', 'edit-category', 'edit-date', 'edit-note', 'edit-tags', 'edit-account'];
 function startEdit(id){
   clearFields(EDIT_FIELDS);
+  clearSplitFields('edit');
+  const tx = state.transactions.find(t => t.id === id);
+  editSplitCount = tx && tx.splits ? tx.splits.length : 0;
   editingId = id;
   pendingFocus = '#edit-amount';
   render();
@@ -113,6 +176,7 @@ function startEdit(id){
 function stopEdit(){
   const id = editingId;
   clearFields(EDIT_FIELDS);
+  clearSplitFields('edit');
   editingId = null;
   pendingFocus = id ? `[data-edit="${CSS.escape(id)}"]` : null;
   render();
@@ -131,7 +195,10 @@ function saveEdit(){
   ];
   if(isForeign) checks.push([equivEl, amountError(equivEl.value, 'Enter the equivalent amount.')]);
   if(!validateFields(checks)) return;
-  tx.type = document.getElementById('edit-type').value === 'income' ? 'income' : 'expense';
+  const type = document.getElementById('edit-type').value === 'income' ? 'income' : 'expense';
+  const split = editSplitCount > 0 && type === 'expense';
+  if(split && !splitsValid('edit')) return;
+  tx.type = type;
   if(isForeign){
     tx.originalAmount = toCents(amountEl.value);
     tx.currency = curSel.value;
@@ -141,7 +208,13 @@ function saveEdit(){
     delete tx.originalAmount;
     delete tx.currency;
   }
-  tx.category = document.getElementById('edit-category').value;
+  if(split){
+    tx.splits = readSplits('edit');
+    tx.category = tx.splits[0].category;
+  } else {
+    tx.category = document.getElementById('edit-category').value;
+    delete tx.splits;
+  }
   tx.date = dateEl.value;
   tx.note = document.getElementById('edit-note').value.trim();
   tx.account = (document.getElementById('edit-account') || {}).value || accounts()[0];
@@ -150,6 +223,50 @@ function saveEdit(){
   if(editTags.length) tx.tags = editTags; else delete tx.tags;
   save();
   stopEdit();
+}
+
+const FREQUENCIES = { monthly: 'Monthly', weekly: 'Weekly', biweekly: 'Every 2 weeks', yearly: 'Yearly' };
+// CSS shows only the fields that apply to the selected frequency (.schedule in style.css).
+function renderScheduleFields(prefix, r = {}){
+  const opts = (pairs, selected) => pairs.map(([v, label]) => `<option value="${v}"${v === selected ? ' selected' : ''}>${label}</option>`).join('');
+  return `
+    <div class="schedule">
+      <div class="field">
+        <label for="${prefix}-frequency">Repeats</label>
+        <select id="${prefix}-frequency">${opts(Object.entries(FREQUENCIES), FREQUENCIES[r.frequency] ? r.frequency : 'monthly')}</select>
+      </div>
+      <div class="field sched-month">
+        <label for="${prefix}-month">Month</label>
+        <select id="${prefix}-month">${opts(MONTH_NAMES.map((m, i) => [i + 1, m]), r.monthOfYear || new Date().getMonth() + 1)}</select>
+      </div>
+      <div class="field sched-day">
+        <label for="${prefix}-day">Day of month</label>
+        <input type="number" id="${prefix}-day" min="1" max="31" value="${r.dayOfMonth || 1}">
+      </div>
+      <div class="field sched-dow">
+        <label for="${prefix}-dow">Day of week</label>
+        <select id="${prefix}-dow">${opts(DAY_NAMES.map((d, i) => [i, d]), r.dayOfWeek ?? 1)}</select>
+      </div>
+      <div class="field sched-start">
+        <label for="${prefix}-start">First date</label>
+        <input type="date" id="${prefix}-start" value="${escapeHtml(r.startDate || todayISO())}">
+      </div>
+    </div>`;
+}
+function readSchedule(prefix){
+  const val = name => document.getElementById(`${prefix}-${name}`).value;
+  const frequency = val('frequency');
+  const dayOfMonth = Math.max(1, Math.min(31, parseInt(val('day'), 10) || 1));
+  if(frequency === 'weekly') return { frequency, dayOfWeek: Number(val('dow')) };
+  if(frequency === 'biweekly') return { frequency, startDate: val('start') || todayISO() };
+  if(frequency === 'yearly') return { frequency, dayOfMonth, monthOfYear: Number(val('month')) };
+  return { frequency, dayOfMonth };
+}
+function describeSchedule(r){
+  if(r.frequency === 'weekly') return `Every ${DAY_NAMES[r.dayOfWeek ?? 1]}`;
+  if(r.frequency === 'biweekly') return `Every other ${DAY_NAMES[parseISO(r.startDate || todayISO()).getDay()]}`;
+  if(r.frequency === 'yearly') return `Yearly, ${MONTH_NAMES[(r.monthOfYear || 1) - 1]} ${r.dayOfMonth || 1}`;
+  return `Monthly, day ${r.dayOfMonth || 1}`;
 }
 
 function renderRecurringEditForm(r){
@@ -173,11 +290,8 @@ function renderRecurringEditForm(r){
           <label for="rec-edit-category">Category</label>
           <select id="rec-edit-category">${catOpts}</select>
         </div>
-        <div class="field" style="flex: 0 0 90px;">
-          <label for="rec-edit-day">Day</label>
-          <input type="number" id="rec-edit-day" min="1" max="31" value="${r.dayOfMonth || 1}">
-        </div>
       </div>
+      ${renderScheduleFields('rec-edit', r)}
       <div class="form-row">
         <div class="field" style="flex: 3;">
           <label for="rec-edit-note">Note (optional)</label>
@@ -211,9 +325,15 @@ function saveRecurringEdit(){
   r.type = document.getElementById('rec-edit-type').value === 'income' ? 'income' : 'expense';
   r.amount = toCents(amountEl.value);
   r.category = document.getElementById('rec-edit-category').value;
-  r.dayOfMonth = Math.max(1, Math.min(31, parseInt(document.getElementById('rec-edit-day').value, 10) || 1));
+  const next = readSchedule('rec-edit');
+  // A changed schedule applies from today on, so past dates aren't filled in twice.
+  if(Object.keys(next).some(k => next[k] !== (r[k] ?? (k === 'frequency' ? 'monthly' : undefined)))){
+    ['dayOfMonth', 'dayOfWeek', 'monthOfYear', 'startDate'].forEach(k => delete r[k]);
+    Object.assign(r, next, { activeFrom: todayISO() });
+  }
   r.note = document.getElementById('rec-edit-note').value.trim();
   save();
+  generateRecurring();
   stopRecurringEdit();
 }
 
@@ -222,12 +342,12 @@ function renderRecurringPreview(){
   const now = new Date();
   const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1);
   const monthLabel = nextMonth.toLocaleString(undefined, { month: 'long', year: 'numeric' });
-  const daysInMonth = new Date(nextMonth.getFullYear(), nextMonth.getMonth() + 1, 0).getDate();
-  const entries = state.recurring.map(r => {
-    const day = Math.min(r.dayOfMonth || 1, daysInMonth);
-    const date = `${nextMonth.getFullYear()}-${String(nextMonth.getMonth()+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
-    return { ...r, previewDate: date };
-  }).sort((a, b) => a.previewDate < b.previewDate ? -1 : 1);
+  const from = localISO(nextMonth);
+  const to = localISO(new Date(nextMonth.getFullYear(), nextMonth.getMonth() + 1, 0));
+  const entries = state.recurring
+    .flatMap(r => recurringDates(r, from, to).map(previewDate => ({ ...r, previewDate })))
+    .sort((a, b) => a.previewDate < b.previewDate ? -1 : 1);
+  if(!entries.length) return '';
   const total = entries.reduce((s, r) => s + (r.type === 'expense' ? -r.amount : r.amount), 0);
   return `
     <div class="card">
@@ -322,7 +442,7 @@ function renderTransactions(t){
     </div>` : '';
 
   return `
-    <div class="card">
+    <div class="card${splitCount ? ' entry-split' : ''}">
       <h2>New entry</h2>
       <div class="form-row">
         <div class="field" style="flex: 0 0 160px;">
@@ -340,7 +460,7 @@ function renderTransactions(t){
           <label for="tx-currency">Currency</label>
           <select id="tx-currency">${CURRENCIES.map(c => `<option value="${c}"${c === userCurrency() ? ' selected' : ''}>${c}</option>`).join('')}</select>
         </div>
-        <div class="field">
+        <div class="field cat-field">
           <label for="tx-category">Category</label>
           <select id="tx-category">${catOptions}</select>
         </div>
@@ -369,9 +489,11 @@ function renderTransactions(t){
           <input type="text" id="tx-tags" placeholder="#trip #tax">
         </div>
       </div>
+      ${renderSplitPanel('tx', splitCount)}
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
         <button class="btn" id="add-tx-btn">Add entry</button>
         <button class="btn ghost" id="save-template-btn" style="font-size:0.82rem;">Save as template</button>
+        ${txType === 'expense' ? `<button type="button" class="link-btn" data-split-toggle="tx">${splitCount ? 'Use a single category' : 'Split across categories'}</button>` : ''}
       </div>
       ${(function(){
         const tpls = (state.settings && state.settings.templates) || [];
@@ -478,7 +600,7 @@ function renderTransactions(t){
     </div>
     <div class="card">
       <h2>Recurring Entries</h2>
-      <p class="card-help">Entries added here are auto-generated once at the start of each month.</p>
+      <p class="card-help">Monthly entries are added at the start of each month. Weekly, every-2-weeks and yearly entries are added on the day they fall.</p>
       <div class="recurring-form">
         <div class="filter-bar">
           <div class="field">
@@ -498,11 +620,8 @@ function renderTransactions(t){
               ${expenseCats().map(c => `<option value="${c}">${c}</option>`).join('')}
             </select>
           </div>
-          <div class="field">
-            <label for="rec-day">Day of month</label>
-            <input type="number" id="rec-day" placeholder="1" min="1" max="31" value="1">
-          </div>
         </div>
+        ${renderScheduleFields('rec')}
         <div class="field" style="margin-bottom:8px">
           <label for="rec-note">Note (optional)</label>
           <input type="text" id="rec-note" placeholder="e.g. Monthly rent">
@@ -514,19 +633,14 @@ function renderTransactions(t){
         ${state.recurring.map(r => {
           if(r.id === editingRecurringId) return renderRecurringEditForm(r);
           const label = escapeHtml(r.note || r.category);
+          const next = nextRecurringDate(r, new Date(), state.recurringGenerated);
           return `
           <div class="ledger-line">
             <div class="info">
               <span class="desc">${label}</span>
               <span class="cat-tag">${escapeHtml(r.category)}</span>
-              <span class="cat-tag">Day ${r.dayOfMonth || 1}</span>
-              <span class="cat-tag next-occ">${(function(){
-                const now = new Date();
-                const key = r.id + ':' + now.getFullYear() + '-' + String(now.getMonth()+1).padStart(2,'0');
-                const genThisMonth = state.recurringGenerated && state.recurringGenerated[key];
-                const nextDate = genThisMonth ? new Date(now.getFullYear(), now.getMonth()+1, Math.min(r.dayOfMonth||1, new Date(now.getFullYear(), now.getMonth()+2, 0).getDate())) : new Date(now.getFullYear(), now.getMonth(), Math.min(r.dayOfMonth||1, new Date(now.getFullYear(), now.getMonth()+1, 0).getDate()));
-                return 'Next: ' + nextDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-              })()}</span>
+              <span class="cat-tag">${escapeHtml(describeSchedule(r))}</span>
+              ${next ? `<span class="cat-tag next-occ">Next: ${parseISO(next).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>` : ''}
             </div>
             <div class="right">
               <span class="amt ${r.type}">${r.type==='expense'?'-':'+'}${fmt(r.amount)}</span>
@@ -545,6 +659,7 @@ function renderTransactions(t){
       <div class="backup-actions">
         <button type="button" class="btn ghost" id="export-json-btn">Export backup (JSON)</button>
         <button type="button" class="btn ghost" id="export-csv-btn">Export transactions (CSV)</button>
+        <button type="button" class="btn ghost" id="export-xlsx-btn">Export to Excel (.xlsx)</button>
         <button type="button" class="btn ghost" id="import-json-btn">Import backup</button>
         <input type="file" id="import-file" accept="application/json,.json" hidden>
       </div>
@@ -573,6 +688,60 @@ function setBackupStatus(msg, isError){
   backupStatus = { msg, isError };
   const el = document.getElementById('backup-status');
   if(el){ el.textContent = msg; el.classList.toggle('error', isError); }
+}
+
+// SheetJS is only fetched when someone exports, so it adds nothing to page load.
+// If the version changes, the integrity hash has to change with it.
+let sheetJsPromise = null;
+function loadSheetJS(){
+  if(!sheetJsPromise){
+    sheetJsPromise = new Promise((resolve, reject) => {
+      const el = document.createElement('script');
+      el.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.mini.min.js';
+      el.integrity = 'sha384-NG/W3xvO3ynQEcDQYIOcZTXRtwUs83cLv1FIl9PuqWPDuNhsMRF6wutlNLFwlb71';
+      el.crossOrigin = 'anonymous';
+      el.onload = () => resolve(window.XLSX);
+      el.onerror = () => { sheetJsPromise = null; el.remove(); reject(new Error('SheetJS failed to load')); };
+      document.head.appendChild(el);
+    });
+  }
+  return sheetJsPromise;
+}
+
+function buildWorkbook(XLSX, transactions, currency){
+  const symbol = new Intl.NumberFormat(undefined, { style: 'currency', currency, currencyDisplay: 'narrowSymbol' })
+    .formatToParts(0).find(p => p.type === 'currency').value;
+  const money = cents => ({ t: 'n', v: cents / 100, z: `"${symbol}"#,##0.00` });
+  // Excel stores dates as days since 1899-12-30.
+  const date = iso => ({ t: 'n', v: Date.parse(iso + 'T00:00:00Z') / 86400000 + 25569, z: 'yyyy-mm-dd' });
+  const sheet = (rows, widths) => {
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    ws['!cols'] = widths.map(wch => ({ wch }));
+    ws['!autofilter'] = { ref: ws['!ref'] };
+    return ws;
+  };
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, sheet([
+    ['Date', 'Type', 'Category', 'Amount', 'Note', 'Account', 'Tags'],
+    ...exportRows(transactions).map(r => [date(r.date), r.type, r.category, money(r.amount), r.note, r.account, r.tags])
+  ], [12, 10, 18, 14, 32, 16, 20]), 'Transactions');
+  const byCategory = Object.entries(sumTotals(transactions).byCategory).sort((a, b) => b[1] - a[1]);
+  XLSX.utils.book_append_sheet(wb, sheet([
+    ['Expense category', 'Total'],
+    ...byCategory.map(([cat, cents]) => [cat, money(cents)])
+  ], [20, 14]), 'By category');
+  return wb;
+}
+
+async function exportExcel(){
+  setBackupStatus('Preparing the Excel file…', false);
+  try{
+    const XLSX = await loadSheetJS();
+    XLSX.writeFile(buildWorkbook(XLSX, state.transactions, userCurrency()), backupFilename('xlsx'));
+    setBackupStatus(`Exported ${state.transactions.length} transactions as Excel.`, false);
+  }catch(e){
+    setBackupStatus('Could not create the Excel file. Check your connection and try again, or use the CSV export.', true);
+  }
 }
 
 async function importBackupFile(file){
@@ -607,7 +776,11 @@ async function importBackupFile(file){
 function attachTransactionHandlers(t){
   // Transactions panel
   document.querySelectorAll('.toggle-btn[data-type]').forEach(btn => {
-    btn.addEventListener('click', () => { txType = btn.dataset.type; render(); });
+    btn.addEventListener('click', () => {
+      txType = btn.dataset.type;
+      if(txType === 'income'){ clearSplitFields('tx'); splitCount = 0; }
+      render();
+    });
   });
   const txCurrencySel = document.getElementById('tx-currency');
   if(txCurrencySel){
@@ -626,6 +799,7 @@ function attachTransactionHandlers(t){
       const checks = [[amountEl, amountError(amountEl.value)]];
       if(isForeign) checks.push([equivEl, amountError(equivEl.value, 'Enter the equivalent amount.')]);
       if(!validateFields(checks)) return;
+      if(splitCount && !splitsValid('tx')) return;
       const category = document.getElementById('tx-category').value;
       const date = document.getElementById('tx-date').value || todayISO();
       const note = document.getElementById('tx-note').value.trim();
@@ -641,6 +815,12 @@ function attachTransactionHandlers(t){
       } else {
         entry.amount = toCents(amountEl.value);
       }
+      if(splitCount){
+        entry.splits = readSplits('tx');
+        entry.category = entry.splits[0].category;
+        clearSplitFields('tx');
+        splitCount = 0;
+      }
       clearFields(['tx-amount', 'tx-equiv', 'tx-category', 'tx-date', 'tx-note', 'tx-tags']);
       if(curSel) curSel.value = userCurrency();
       const row = document.querySelector('.tx-equiv-row');
@@ -649,6 +829,32 @@ function attachTransactionHandlers(t){
       pendingFocus = '#tx-amount';
     });
   }
+  // Split across categories (new-entry and edit forms)
+  const setSplitCount = (prefix, n) => { if(prefix === 'tx') splitCount = n; else editSplitCount = n; };
+  document.querySelectorAll('[data-split-toggle]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const prefix = btn.dataset.splitToggle;
+      const on = !document.getElementById(`${prefix}-split-panel`);
+      clearSplitFields(prefix);
+      setSplitCount(prefix, on ? 2 : 0);
+      if(on) pendingFocus = `#${prefix}-split-amt-0`;
+      render();
+    });
+  });
+  document.querySelectorAll('[data-split-more]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const prefix = btn.dataset.splitMore;
+      const n = document.querySelectorAll(`#${prefix}-split-panel .split-row`).length;
+      setSplitCount(prefix, n + 1);
+      pendingFocus = `#${prefix}-split-amt-${n}`;
+      render();
+    });
+  });
+  ['tx', 'edit'].forEach(prefix => {
+    const panel = document.getElementById(`${prefix}-split-panel`);
+    if(panel) panel.closest('.card, form').addEventListener('input', () => updateSplitTotal(prefix));
+  });
+
   // Save as template
   const saveTplBtn = document.getElementById('save-template-btn');
   if(saveTplBtn){
@@ -841,10 +1047,10 @@ function attachTransactionHandlers(t){
       const type = document.getElementById('rec-type').value;
       const amount = toCents(amountEl.value);
       const category = document.getElementById('rec-category').value;
-      const dayOfMonth = Math.max(1, Math.min(31, parseInt(document.getElementById('rec-day').value, 10) || 1));
       const note = document.getElementById('rec-note').value.trim();
+      const entry = { id: uid(), type, amount, category, note, startDate: todayISO(), ...readSchedule('rec') };
       if(!state.recurring) state.recurring = [];
-      state.recurring.push({ id: uid(), type, amount, category, dayOfMonth, note });
+      state.recurring.push(entry);
       save();
       generateRecurring();
       render();
@@ -891,6 +1097,7 @@ function attachTransactionHandlers(t){
       downloadFile(backupFilename('csv'), transactionsToCSV(state.transactions), 'text/csv');
       setBackupStatus(`Exported ${state.transactions.length} transactions as CSV.`, false);
     });
+    document.getElementById('export-xlsx-btn').addEventListener('click', exportExcel);
     const fileInput = document.getElementById('import-file');
     document.getElementById('import-json-btn').addEventListener('click', () => fileInput.click());
     fileInput.addEventListener('change', () => {

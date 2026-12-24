@@ -79,6 +79,9 @@ async function signOut(){
   editingId = null;
   txFilter = { query: '', type: 'all', category: 'all', dateFrom: '', dateTo: '', tag: '' };
   activeAccount = 'all';
+  overviewSearch = '';
+  layoutEditing = false;
+  splitCount = 0;
   hideToast();
   render();
 }
@@ -137,17 +140,13 @@ function checkBillReminders(){
   if(!(state.settings && state.settings.billReminders)) return;
   if(!('Notification' in window) || Notification.permission !== 'granted') return;
   const now = new Date();
-  const today = now.getDate();
-  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-  state.recurring.forEach(r => {
-    const day = Math.min(r.dayOfMonth || 1, daysInMonth);
-    let diff = day - today;
-    if(diff < 0) diff += daysInMonth;
-    if(diff >= 0 && diff <= 3){
-      const label = r.note || r.category;
-      const when = diff === 0 ? 'today' : diff === 1 ? 'tomorrow' : `in ${diff} days`;
-      new Notification('Bill reminder', { body: `${label}: ${fmt(r.amount)} due ${when}`, icon: 'icon-192.png' });
-    }
+  const today = todayISO();
+  [0, 1, 2, 3].forEach(days => {
+    const date = localISO(addDays(now, days));
+    const when = days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`;
+    state.recurring.filter(r => recurringDates(r, today, localISO(addDays(now, 3))).includes(date)).forEach(r => {
+      new Notification('Bill reminder', { body: `${r.note || r.category}: ${fmt(r.amount)} due ${when}`, icon: 'icon-192.png' });
+    });
   });
 }
 
@@ -323,7 +322,7 @@ function monthKey(dateStr){
 
 // render() rebuilds the DOM, which drops keyboard focus; remember which control
 // had it and put focus back afterwards.
-const FOCUS_ATTRS = ['data-tab','data-date','data-type','data-dtype','data-cal-nav','data-authmode','data-del','data-delgoal','data-contribute'];
+const FOCUS_ATTRS = ['data-tab','data-date','data-type','data-dtype','data-cal-nav','data-authmode','data-del','data-delgoal','data-contribute','data-tile-move'];
 // Caret position in a focused text field, so typing in the search box
 // (which re-renders on every keystroke) doesn't jump the caret to the end.
 let savedSelection = null;
@@ -474,6 +473,8 @@ function render(){
   }
 
   restoreDrafts(drafts);
+  updateSplitTotal('tx');
+  updateSplitTotal('edit');
   restoreFocus(focusSel);
 }
 
@@ -573,6 +574,7 @@ function attachPanelHandlers(t){
   const reportBtn = document.getElementById('download-report-btn');
   if(reportBtn) reportBtn.addEventListener('click', generateReport);
 
+  attachOverviewHandlers();
   attachChartHandlers();
   attachCalendarHandlers();
 

@@ -365,3 +365,85 @@ test('parseBackup round-trip preserves recurring, budgets, and custom categories
   assert.deepEqual(data.settings.customExpenseCats, ['Pets', 'Gym']);
   assert.deepEqual(data.settings.customIncomeCats, ['Freelance']);
 });
+
+const { previousMonthByCategory, recurringDates, nextRecurringDate, dailyExpenseSeries, monthlyCategorySeries, REST_LABEL, checkSplits, exportRows } = require('../lib.js');
+const SPLIT_TX = { id: 's', type: 'expense', amount: 5000, category: 'Food', date: '2026-10-05', note: 'Costco', splits: [{ category: 'Food', amount: 3500 }, { category: 'Health', amount: 1500 }] };
+
+test('split entries count toward each category once', () => {
+  assert.deepEqual(sumTotals([SPLIT_TX]).byCategory, { Food: 3500, Health: 1500 });
+  assert.equal(sumTotals([SPLIT_TX]).expense, 5000);
+  assert.deepEqual(currentMonthByCategory([SPLIT_TX], new Date(2026, 9, 20)), { Food: 3500, Health: 1500 });
+  assert.deepEqual(previousMonthByCategory([SPLIT_TX], new Date(2026, 10, 2)), { Food: 3500, Health: 1500 });
+});
+
+test('split entries are found by any of their categories', () => {
+  assert.equal(filterTransactions([SPLIT_TX], { category: 'Health' }).length, 1);
+  assert.equal(filterTransactions([SPLIT_TX], { query: 'heal' }).length, 1);
+  assert.equal(filterTransactions([SPLIT_TX], { category: 'Housing' }).length, 0);
+});
+
+test('checkSplits needs two parts that add up to the total', () => {
+  assert.deepEqual(checkSplits(SPLIT_TX.splits, 5000), { ok: true, diff: 0 });
+  assert.deepEqual(checkSplits(SPLIT_TX.splits, 6000), { ok: false, diff: 1000 });
+  assert.equal(checkSplits([{ category: 'Food', amount: 5000 }], 5000).ok, false);
+});
+
+test('exports write one row per split part and keep the total', () => {
+  const rows = exportRows([SPLIT_TX]);
+  assert.deepEqual(rows.map(r => [r.category, r.amount]), [['Food', 3500], ['Health', 1500]]);
+  assert.match(transactionsToCSV([SPLIT_TX]), /"Health","15.00","Costco"/);
+});
+
+test('parseBackup keeps valid splits and drops ones that do not add up', () => {
+  const load = tx => parseBackup({ v: 2, transactions: [tx], goals: [] }).data.transactions[0];
+  assert.deepEqual(load(SPLIT_TX).splits, SPLIT_TX.splits);
+  assert.equal(load({ ...SPLIT_TX, amount: 9999 }).splits, undefined);
+});
+
+test('weekly dates honour Sunday (day 0)', () => {
+  assert.deepEqual(recurringDates({ frequency: 'weekly', dayOfWeek: 0 }, '2026-10-01', '2026-10-31'), ['2026-10-04', '2026-10-11', '2026-10-18', '2026-10-25']);
+});
+
+test('biweekly dates stay 14 days apart across months and clock changes', () => {
+  const dates = recurringDates({ frequency: 'biweekly', startDate: '2026-10-02' }, '2026-10-01', '2026-12-31');
+  assert.deepEqual(dates, ['2026-10-02', '2026-10-16', '2026-10-30', '2026-11-13', '2026-11-27', '2026-12-11', '2026-12-25']);
+});
+
+test('yearly dates fall once a year and clamp Feb 29', () => {
+  assert.deepEqual(recurringDates({ frequency: 'yearly', monthOfYear: 2, dayOfMonth: 29 }, '2026-03-01', '2028-12-31'), ['2027-02-28', '2028-02-29']);
+});
+
+test('weekly entries catch up on missed dates, never run ahead, and never repeat', () => {
+  const r = { id: 'w', type: 'expense', amount: 100, category: 'Food', frequency: 'weekly', dayOfWeek: 1, startDate: '2026-09-28' };
+  let n = 0;
+  const first = generateRecurringEntries([r], {}, new Date(2026, 9, 14), () => String(n++));
+  assert.deepEqual(first.entries.map(e => e.date), ['2026-09-28', '2026-10-05', '2026-10-12']);
+  assert.equal(generateRecurringEntries([r], first.generated, new Date(2026, 9, 14), () => 'x').entries.length, 0);
+  assert.equal(nextRecurringDate(r, new Date(2026, 9, 14), first.generated), '2026-10-19');
+});
+
+test('changing a schedule does not backfill dates before activeFrom', () => {
+  const r = { id: 'b', type: 'income', amount: 100, category: 'Salary', frequency: 'biweekly', startDate: '2026-01-02', activeFrom: '2026-10-14' };
+  assert.deepEqual(generateRecurringEntries([r], {}, new Date(2026, 9, 31), () => 'x').entries.map(e => e.date), ['2026-10-23']);
+});
+
+test('nextRecurringDate for monthly moves on once this month is generated', () => {
+  const r = { id: 'm', dayOfMonth: 31 };
+  assert.equal(nextRecurringDate(r, new Date(2026, 9, 20), {}), '2026-10-31');
+  assert.equal(nextRecurringDate(r, new Date(2026, 9, 20), { 'm:2026-10': true }), '2026-11-30');
+});
+
+test('dailyExpenseSeries is contiguous and ends today', () => {
+  const s = dailyExpenseSeries([SPLIT_TX], new Date(2026, 10, 5), 91);
+  assert.equal(s.length, 91);
+  assert.equal(new Set(s.map(d => d.date)).size, 91);
+  assert.equal(s[90].date, '2026-11-05');
+  assert.equal(s.find(d => d.date === '2026-10-05').total, 5000);
+});
+
+test('monthlyCategorySeries folds small categories without losing spend', () => {
+  const txs = ['A', 'B', 'C', 'Other'].map((category, i) => ({ type: 'expense', amount: 400 - i * 100, category, date: '2026-10-01' }));
+  const { cols, series } = monthlyCategorySeries(txs, new Date(2026, 9, 20), 6, 2);
+  assert.deepEqual(series.map(s => s.cat), ['A', 'B', REST_LABEL]);
+  assert.equal(series.reduce((sum, s) => sum + s.values[5], 0), cols[5].total);
+});

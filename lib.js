@@ -85,14 +85,33 @@ function parseBackup(obj){
   if(obj.settings && typeof obj.settings.budgets === 'object' && !Array.isArray(obj.settings.budgets)) settings.budgets = obj.settings.budgets;
   if(obj.settings && Array.isArray(obj.settings.customExpenseCats)) settings.customExpenseCats = obj.settings.customExpenseCats.map(String);
   if(obj.settings && Array.isArray(obj.settings.customIncomeCats)) settings.customIncomeCats = obj.settings.customIncomeCats.map(String);
-  data.transactions = data.transactions.map(t => ({
-    id: String(t.id || ''), type: t.type, amount: Math.round(Number(t.amount)),
-    category: String(t.category || 'Other'), date: String(t.date), note: String(t.note || '')
-  }));
+  if(obj.settings && Array.isArray(obj.settings.tileOrder)) settings.tileOrder = obj.settings.tileOrder.map(String);
+  data.transactions = data.transactions.map(t => {
+    const tx = {
+      id: String(t.id || ''), type: t.type, amount: Math.round(Number(t.amount)),
+      category: String(t.category || 'Other'), date: String(t.date), note: String(t.note || '')
+    };
+    if(tx.type === 'expense' && Array.isArray(t.splits)){
+      const splits = t.splits.map(p => ({ category: String((p && p.category) || 'Other'), amount: Math.round(Number(p && p.amount)) }));
+      if(splits.every(p => p.amount > 0) && checkSplits(splits, tx.amount).ok) tx.splits = splits;
+    }
+    return tx;
+  });
   data.goals = data.goals.map(g => ({ id: String(g.id || ''), name: g.name, target: Math.round(Number(g.target)), saved: Math.round(Number(g.saved)) }));
   const recurring = Array.isArray(data.recurring) ? data.recurring : [];
   const recurringGenerated = (data.recurringGenerated && typeof data.recurringGenerated === 'object' && !Array.isArray(data.recurringGenerated)) ? data.recurringGenerated : {};
   return { data: { v: DATA_VERSION, transactions: data.transactions, goals: data.goals, settings, recurring, recurringGenerated } };
+}
+
+// Flat rows for spreadsheet exports, oldest first. A split entry becomes one row per
+// category so that totals by category still add up in the spreadsheet.
+function exportRows(transactions){
+  return transactions.slice().sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0).flatMap(t =>
+    (t.splits && t.splits.length ? t.splits : [t]).map(p => ({
+      date: t.date, type: t.type, category: p.category, amount: p.amount,
+      note: t.note || '', account: t.account || '', tags: (t.tags || []).join(', ')
+    }))
+  );
 }
 
 // CSV of transactions with amounts in dollars. Fields are quoted, and cells
@@ -104,8 +123,8 @@ function transactionsToCSV(transactions){
     return '"' + s.replace(/"/g, '""') + '"';
   };
   const rows = [['date', 'type', 'category', 'amount', 'note']];
-  transactions.slice().sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0).forEach(t => {
-    rows.push([t.date, t.type, t.category, (t.amount / 100).toFixed(2), t.note || '']);
+  exportRows(transactions).forEach(r => {
+    rows.push([r.date, r.type, r.category, (r.amount / 100).toFixed(2), r.note]);
   });
   return rows.map(r => r.map(cell).join(',')).join('\r\n') + '\r\n';
 }
@@ -116,14 +135,27 @@ function filterTransactions(transactions, { query = '', type = 'all', category =
   const from = dateFrom || '';
   const to = dateTo || '';
   const t_tag = String(tag || '').trim().toLowerCase();
+  const catsOf = t => t.splits && t.splits.length ? t.splits.map(p => p.category) : [t.category];
   return transactions.filter(t =>
     (type === 'all' || t.type === type) &&
-    (category === 'all' || t.category === category) &&
+    (category === 'all' || catsOf(t).includes(category)) &&
     (!from || String(t.date) >= from) &&
     (!to || String(t.date) <= to) &&
-    (!q || String(t.note || '').toLowerCase().includes(q) || String(t.category || '').toLowerCase().includes(q)) &&
+    (!q || String(t.note || '').toLowerCase().includes(q) || catsOf(t).some(c => String(c || '').toLowerCase().includes(q))) &&
     (!t_tag || (t.tags && t.tags.some(tg => tg.toLowerCase() === t_tag)))
   );
+}
+
+// Adds a transaction to a category -> cents map, one part per category when it is split.
+function addByCategory(byCategory, t){
+  const parts = t.splits && t.splits.length ? t.splits : [t];
+  parts.forEach(p => { byCategory[p.category] = (byCategory[p.category] || 0) + p.amount; });
+}
+
+// Whether split parts add up to the entry total. diff is what is still unallocated.
+function checkSplits(splits, total){
+  const diff = total - splits.reduce((sum, p) => sum + p.amount, 0);
+  return { ok: splits.length >= 2 && diff === 0, diff };
 }
 
 // Expenses for the current calendar month, grouped by category.
@@ -132,7 +164,7 @@ function currentMonthByCategory(transactions, now){
   const byCategory = {};
   transactions.forEach(t => {
     if(t.type === 'expense' && String(t.date).startsWith(prefix)){
-      byCategory[t.category] = (byCategory[t.category] || 0) + t.amount;
+      addByCategory(byCategory, t);
     }
   });
   return byCategory;
@@ -144,7 +176,7 @@ function previousMonthByCategory(transactions, now){
   const byCategory = {};
   transactions.forEach(t => {
     if(t.type === 'expense' && String(t.date).startsWith(prefix)){
-      byCategory[t.category] = (byCategory[t.category] || 0) + t.amount;
+      addByCategory(byCategory, t);
     }
   });
   return byCategory;
@@ -157,7 +189,7 @@ function sumTotals(transactions){
     if(t.type === 'income') income += t.amount;
     else {
       expense += t.amount;
-      byCategory[t.category] = (byCategory[t.category] || 0) + t.amount;
+      addByCategory(byCategory, t);
     }
   });
   return { income, expense, balance: income - expense, byCategory };
@@ -254,23 +286,71 @@ function mergeCats(builtIn, custom){
   return [...builtIn, ...custom.filter(c => !builtIn.includes(c))];
 }
 
+function parseISO(iso){
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+function addDays(d, n){ return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); }
+
+// Dates (YYYY-MM-DD, inclusive range) on which a recurring entry falls.
+// Biweekly counts 14-day steps from startDate, so it stays every other week
+// across month boundaries. Nothing falls before startDate or activeFrom.
+function recurringDates(r, from, to){
+  const out = [];
+  const clampedDay = (y, m) => localISO(new Date(y, m, Math.min(r.dayOfMonth || 1, new Date(y, m + 1, 0).getDate())));
+  const start = [from, r.startDate, r.activeFrom].filter(Boolean).sort().pop();
+  const first = parseISO(start);
+  const last = parseISO(to);
+  if(r.frequency === 'weekly' || r.frequency === 'biweekly'){
+    const step = r.frequency === 'weekly' ? 7 : 14;
+    let d = r.frequency === 'biweekly' && r.startDate
+      ? parseISO(r.startDate)
+      : addDays(first, ((r.dayOfWeek ?? 1) - first.getDay() + 7) % 7);
+    for(; d <= last; d = addDays(d, step)) if(d >= first) out.push(localISO(d));
+  } else if(r.frequency === 'yearly'){
+    for(let y = first.getFullYear(); y <= last.getFullYear(); y++) out.push(clampedDay(y, (r.monthOfYear || 1) - 1));
+  } else {
+    for(let d = new Date(first.getFullYear(), first.getMonth(), 1); d <= last; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)){
+      out.push(clampedDay(d.getFullYear(), d.getMonth()));
+    }
+  }
+  return out.filter(iso => iso >= start && iso <= to);
+}
+
+function isMonthly(r){ return !['weekly', 'biweekly', 'yearly'].includes(r.frequency); }
+function recurringKey(r, date){ return `${r.id}:${isMonthly(r) ? date.slice(0, 7) : date}`; }
+
+// Monthly entries are created for the whole current month up front. Other
+// frequencies are created once their date arrives, including any dates missed
+// while the app wasn't opened.
 function generateRecurringEntries(recurring, recurringGenerated, now, idFn){
-  if(!recurring || !recurring.length) return { entries: [], generated: {} };
-  const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const entries = [];
-  const newGenerated = {};
-  recurring.forEach(r => {
-    const genKey = `${r.id}:${monthKey}`;
-    if(recurringGenerated[genKey]) return;
-    const day = Math.min(r.dayOfMonth || 1, new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate());
-    const date = `${monthKey}-${String(day).padStart(2, '0')}`;
-    entries.push({
-      id: idFn(), type: r.type, amount: r.amount, category: r.category,
-      date, note: r.note ? `${r.note} (recurring)` : '(recurring)'
+  const generated = {};
+  const today = localISO(now);
+  const monthStart = localISO(new Date(now.getFullYear(), now.getMonth(), 1));
+  const monthEnd = localISO(new Date(now.getFullYear(), now.getMonth() + 1, 0));
+  (recurring || []).forEach(r => {
+    const dates = isMonthly(r)
+      ? recurringDates({ dayOfMonth: r.dayOfMonth }, monthStart, monthEnd)
+      : recurringDates(r, r.startDate || r.activeFrom || today, today);
+    dates.forEach(date => {
+      const key = recurringKey(r, date);
+      if(recurringGenerated[key]) return;
+      entries.push({
+        id: idFn(), type: r.type, amount: r.amount, category: r.category,
+        date, note: r.note ? `${r.note} (recurring)` : '(recurring)'
+      });
+      generated[key] = true;
     });
-    newGenerated[genKey] = true;
   });
-  return { entries, generated: newGenerated };
+  return { entries, generated };
+}
+
+// First upcoming date that hasn't been turned into a transaction yet.
+function nextRecurringDate(r, now, recurringGenerated = {}){
+  const from = isMonthly(r) ? new Date(now.getFullYear(), now.getMonth(), 1) : now;
+  const to = new Date(now.getFullYear() + 2, now.getMonth(), 1);
+  return recurringDates(r, localISO(from), localISO(to)).find(d => !recurringGenerated[recurringKey(r, d)]) || null;
 }
 
 const CAT_COLORS = ['#f87171','#60a5fa','#34d399','#fbbf24','#a78bfa','#fb923c','#f472b6','#38bdf8','#4ade80','#facc15','#e879f9','#2dd4bf','#f97316','#818cf8'];
@@ -306,6 +386,38 @@ function dateRange(range, now){
   return { from: '', to: '' };
 }
 
+const DAY_NAMES = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+const MONTH_NAMES = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+
+// Expense total for each of the `days` days ending with `now`, oldest first.
+function dailyExpenseSeries(transactions, now, days = 91){
+  const totals = {};
+  transactions.forEach(t => { if(t.type === 'expense') totals[t.date] = (totals[t.date] || 0) + t.amount; });
+  return Array.from({ length: days }, (_, i) => {
+    const date = localISO(addDays(now, i - days + 1));
+    return { date, total: totals[date] || 0 };
+  });
+}
+
+// Monthly spend for the biggest categories; the rest is folded into one series.
+const REST_LABEL = 'Everything else';
+function monthlyCategorySeries(transactions, now, months = 6, top = 6){
+  const cols = monthlyExpenseSeries(transactions, now, months);
+  const byMonth = Object.fromEntries(cols.map(c => [c.key, {}]));
+  const totals = {};
+  transactions.forEach(t => {
+    const month = byMonth[String(t.date).slice(0, 7)];
+    if(t.type !== 'expense' || !month) return;
+    addByCategory(month, t);
+    addByCategory(totals, t);
+  });
+  const ranked = Object.keys(totals).sort((a, b) => totals[b] - totals[a]);
+  const rest = ranked.slice(top);
+  const series = ranked.slice(0, top).map(cat => ({ cat, values: cols.map(c => byMonth[c.key][cat] || 0) }));
+  if(rest.length) series.push({ cat: REST_LABEL, values: cols.map(c => rest.reduce((sum, cat) => sum + (byMonth[c.key][cat] || 0), 0)) });
+  return { cols, series };
+}
+
 if(typeof module !== 'undefined' && module.exports){
-  module.exports = { DATA_VERSION, CURRENCIES, DEFAULT_CURRENCY, CAT_COLORS, toCents, amountError, formatMoney, formatMoneyCompact, localISO, escapeHtml, migrateData, parseBackup, transactionsToCSV, filterTransactions, currentMonthByCategory, previousMonthByCategory, sumTotals, sumDay, monthlyExpenseSeries, monthlyIncomeExpenseSeries, balanceOverTime, mergeCats, generateRecurringEntries, isOverBudget, dateRange, categoryColor };
+  module.exports = { DATA_VERSION, CURRENCIES, DEFAULT_CURRENCY, CAT_COLORS, DAY_NAMES, MONTH_NAMES, toCents, amountError, formatMoney, formatMoneyCompact, localISO, escapeHtml, migrateData, parseBackup, transactionsToCSV, filterTransactions, currentMonthByCategory, previousMonthByCategory, sumTotals, sumDay, monthlyExpenseSeries, monthlyIncomeExpenseSeries, balanceOverTime, mergeCats, generateRecurringEntries, isOverBudget, dateRange, categoryColor, dailyExpenseSeries, monthlyCategorySeries, REST_LABEL, recurringDates, nextRecurringDate, checkSplits, exportRows };
 }

@@ -200,13 +200,7 @@ body{
 .bento-grid{
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  grid-template-areas:
-    "balance balance income expense"
-    "stats stats categories categories"
-    "chart chart iechart iechart"
-    "catchart catchart trend trend"
-    "burndown burndown burndown burndown"
-    "goals goals goals goals";
+  grid-auto-flow: dense;
   gap: 16px;
   margin-bottom: 18px;
 }
@@ -216,22 +210,32 @@ body{
   border-radius: var(--radius);
   box-shadow: var(--shadow);
   padding: 22px 24px;
+  grid-column: span 2;
+  min-width: 0;
   transition: transform .2s ease, box-shadow .2s ease;
 }
 @media (hover: hover){
   .tile:hover{ transform: scale(1.015); box-shadow: 0 4px 8px rgba(15,23,42,0.06), 0 16px 32px rgba(15,23,42,0.09); }
 }
-.tile-balance{ grid-area: balance; display:flex; flex-direction:column; justify-content:center; }
-.tile-income{ grid-area: income; }
-.tile-expense{ grid-area: expense; }
-.tile-categories{ grid-area: categories; }
-.tile-chart{ grid-area: chart; position: relative; }
-.tile-ie-chart{ grid-area: iechart; position: relative; }
-.tile-cat-chart{ grid-area: catchart; }
-.tile-trend{ grid-area: trend; position: relative; }
-.tile-burndown{ grid-area: burndown; }
-.tile-goals{ grid-area: goals; }
-.tile-stats{ grid-area: stats; }
+.tile-balance{ display:flex; flex-direction:column; justify-content:center; }
+.tile-income, .tile-expense{ grid-column: span 1; }
+.tile-burndown, .tile-goals{ grid-column: 1 / -1; }
+
+/* Rearranging tiles */
+.layout-actions{ display:flex; justify-content:flex-end; gap: 16px; margin-bottom: 4px; }
+.arranging .tile{ cursor: grab; outline: 2px dashed var(--border); outline-offset: -6px; }
+.arranging .tile.dragging{ opacity: 0.4; }
+.arranging .tile.drag-over{ outline: 2px solid var(--focus); }
+.tile-move{ display:flex; align-items:center; gap: 6px; margin-bottom: 10px; font-size: 0.75rem; color: var(--text-dimmer); }
+.tile-move span{ flex: 1; }
+.tile-move button{
+  width: 40px; height: 40px; border-radius: 8px; cursor: pointer; font-size: 1rem;
+  background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
+}
+.tile-move button:disabled{ opacity: 0.35; cursor: default; }
+
+/* Overview search */
+.overview-search{ width: 100%; margin-bottom: 14px; background: var(--surface); }
 
 /* Stats rows */
 .stat-row{
@@ -327,7 +331,7 @@ body{
 .bar-fill.gold{ background: linear-gradient(90deg, var(--gold-soft), var(--gold)); }
 
 /* Monthly expense chart */
-.chart-wrap{ width: 100%; }
+.chart-wrap{ width: 100%; position: relative; }
 .chart-svg{ width: 100%; height: auto; display:block; overflow: visible; }
 .chart-bar{ fill: var(--expense); transition: fill-opacity .15s; }
 .chart-hit{ fill: transparent; cursor: pointer; }
@@ -753,20 +757,9 @@ input[aria-invalid="true"]{ border-color: var(--expense-text); }
 
 @media (max-width: 640px){
   .bento-grid{
-    grid-template-columns: 1fr;
-    grid-template-areas:
-      "balance"
-      "income"
-      "expense"
-      "stats"
-      "categories"
-      "chart"
-      "iechart"
-      "catchart"
-      "burndown"
-      "trend"
-      "goals";
+    grid-template-columns: minmax(0, 1fr);
   }
+  .bento-grid .tile{ grid-column: auto; }
   .goal-grid{ grid-template-columns: 1fr; }
 }
 @media (max-width: 480px){
@@ -935,3 +928,50 @@ input[aria-invalid="true"]{ border-color: var(--expense-text); }
   padding: 6px 8px; font-size: 0.78rem;
 }
 .install-banner .dismiss:hover{ text-decoration: underline; }
+
+/* Daily spending heatmap: one hue, stronger = more spent */
+:root{ --heat-0: #E8ECF1; --heat-1: #FECACA; --heat-2: #F87171; --heat-3: #DC2626; --heat-4: #7F1D1D; }
+:root[data-theme="dark"]{ --heat-0: #232E47; --heat-1: #5B2433; --heat-2: #9B2C3B; --heat-3: #E05252; --heat-4: #FECACA; }
+.heat-0{ fill: var(--heat-0); background: var(--heat-0); }
+.heat-1{ fill: var(--heat-1); background: var(--heat-1); }
+.heat-2{ fill: var(--heat-2); background: var(--heat-2); }
+.heat-3{ fill: var(--heat-3); background: var(--heat-3); }
+.heat-4{ fill: var(--heat-4); background: var(--heat-4); }
+.heat-cell:hover{ stroke: var(--text); stroke-width: 1.5; }
+.heat-legend{ display:flex; align-items:center; gap: 4px; margin-top: 10px; font-size: 0.78rem; color: var(--text-dim); }
+.heat-swatch{ width: 13px; height: 13px; border-radius: 3px; }
+
+/* Category trends */
+.chart-small-label{ font-family: 'IBM Plex Mono', monospace; font-size: 13px; fill: var(--text-dim); }
+.chart-small-label.strong{ fill: var(--text); font-weight: 600; }
+.stack-area{ stroke: var(--surface); stroke-width: 1.5; stroke-linejoin: round; }
+.stack-guide{ stroke: var(--text); stroke-width: 1.5; opacity: 0; }
+.stack-month:hover .stack-guide, .stack-month:focus .stack-guide{ opacity: 0.6; }
+.stack-month:focus{ outline: none; }
+.stack-month:focus-visible .chart-hit{ stroke: var(--focus); stroke-width: 2; }
+.stack-legend{ display:flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; font-size: 0.82rem; }
+.chart-tooltip .legend-dot{ display: inline-block; }
+
+/* Split entries */
+.split-panel{ border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 12px 14px; margin: 0 0 16px; min-width: 0; }
+.split-panel legend{ font-size: 0.85rem; font-weight: 600; padding: 0 6px; }
+.split-row{ display:flex; gap: 8px; margin-bottom: 8px; }
+.split-row select, .split-row input{ flex: 1; min-width: 0; }
+.split-total{ font-size: 0.82rem; color: var(--text-dim); }
+.split-total.match{ color: var(--income-text); }
+.split-total.over{ color: var(--expense-text); font-weight: 600; }
+.split-tags{ display:flex; flex-wrap: wrap; gap: 2px 10px; }
+.split-zone{ margin-bottom: 12px; }
+.split-zone .split-panel{ margin-bottom: 6px; }
+.entry-split .cat-field{ display: none; }
+#edit-form:has(#edit-type option[value="income"]:checked) .split-zone{ display: none; }
+#edit-form:has(#edit-type option[value="income"]:checked) .cat-field{ display: flex; }
+
+/* Recurring schedule: only the fields the chosen frequency uses */
+.schedule{ display:flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+.schedule .field{ flex: 0 1 170px; }
+.sched-day, .sched-dow, .sched-month, .sched-start{ display: none; }
+.schedule:has(option[value="monthly"]:checked) .sched-day,
+.schedule:has(option[value="yearly"]:checked) :is(.sched-day, .sched-month),
+.schedule:has(option[value="weekly"]:checked) .sched-dow,
+.schedule:has(option[value="biweekly"]:checked) .sched-start{ display: flex; }

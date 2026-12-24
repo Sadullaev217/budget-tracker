@@ -1,5 +1,49 @@
 // Overview tab rendering. Loaded after lib.js, chart.js, and app.js globals.
 
+let overviewSearch = '';
+let layoutEditing = false;
+const SEARCH_LIMIT = 10;
+const TILES = {
+  balance: 'Balance', income: 'Income', expense: 'Expenses', stats: 'Quick stats',
+  categories: 'Spending by category', chart: 'Expenses by month', 'ie-chart': 'Income vs. expenses',
+  'cat-chart': 'Expenses by category', trend: 'Balance trend', heatmap: 'Daily spending',
+  stacked: 'Category trends', burndown: 'Budget burn-down', goals: 'Savings goals'
+};
+
+// Saved order first, then any tile the saved order doesn't know about.
+function tileOrder(){
+  const saved = ((state.settings && state.settings.tileOrder) || []).filter(id => TILES[id]);
+  return Array.from(new Set([...saved, ...Object.keys(TILES)]));
+}
+function moveTile(id, targetId){
+  const order = tileOrder();
+  const from = order.indexOf(id), to = order.indexOf(targetId);
+  if(from < 0 || to < 0 || from === to) return;
+  order.splice(to, 0, order.splice(from, 1)[0]);
+  state.settings = { ...(state.settings || {}), tileOrder: order };
+  save(); render();
+}
+
+function renderOverviewSearch(){
+  if(!overviewSearch.trim()) return '';
+  const matches = filterTransactions(state.transactions, { query: overviewSearch })
+    .sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
+  let lastDate = '';
+  const lines = matches.slice(0, SEARCH_LIMIT).map(tx => {
+    const heading = tx.date === lastDate ? '' : `<div class="ledger-month">${parseISO(tx.date).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}</div>`;
+    lastDate = tx.date;
+    return heading + renderLedgerLine(tx);
+  }).join('');
+  return `
+    <div class="card" id="overview-results">
+      <div class="filter-summary">
+        <span role="status">${matches.length} ${matches.length === 1 ? 'entry matches' : 'entries match'}${matches.length > SEARCH_LIMIT ? `, showing the latest ${SEARCH_LIMIT}` : ''}</span>
+        ${matches.length ? '<button type="button" class="link-btn" id="overview-search-all">Open in Transactions</button>' : ''}
+      </div>
+      ${lines}
+    </div>`;
+}
+
 function renderOverview(){
   const now = new Date();
   let from, to;
@@ -13,6 +57,7 @@ function renderOverview(){
   const filtered = from
     ? acctFiltered.filter(tx => (!from || tx.date >= from) && (!to || tx.date <= to))
     : acctFiltered;
+
   const t = sumTotals(filtered);
 
   const balClass = t.balance < 0 ? 'negative' : 'positive';
@@ -134,7 +179,42 @@ function renderOverview(){
     rangeLabel = customRange.from || customRange.to || 'Custom';
   }
 
+  const tileHtml = {
+    balance: `<div class="tile-label">Balance <span class="tile-range">${escapeHtml(rangeLabel)}</span></div>
+      <div class="tile-amount ${balClass}">${fmt(t.balance)}</div>`,
+    income: `<div class="tile-label">Income <span class="tile-range">${escapeHtml(rangeLabel)}</span></div>
+      <div class="tile-amount">${fmt(t.income)}</div>`,
+    expense: `<div class="tile-label">Expenses <span class="tile-range">${escapeHtml(rangeLabel)}</span></div>
+      <div class="tile-amount">${fmt(t.expense)}</div>`,
+    stats: `<h2>Quick stats</h2>
+      <div class="stat-row"><span>Transactions</span><span>${txCount}</span></div>
+      <div class="stat-row"><span>Avg daily spend</span><span>${fmt(avgDaily)}</span></div>
+      ${topDay ? `<div class="stat-row"><span>Top spending day</span><span>${topDay.d} (${fmt(topDay.total)})</span></div>` : ''}
+      <div class="stat-row"><span>Days with expenses</span><span>${expDays.size}</span></div>`,
+    categories: `<h2>Spending by category</h2>${catRows}`,
+    chart: renderChart(chartSeries),
+    'ie-chart': renderIncomeExpenseChart(ieSeries),
+    'cat-chart': `<h2>Expenses by category</h2>${renderCategoryChart(t.byCategory)}`,
+    trend: renderBalanceTrend(balSeries),
+    heatmap: renderHeatmap(acctFiltered, now),
+    stacked: renderCategoryTrends(acctFiltered, now),
+    burndown: hasBudgets ? renderBudgetBurndown(carryOver ? Object.fromEntries(Object.entries(budgets).map(([c,b]) => [c, b + Math.max(0, b - (prevSpend[c]||0))])) : budgets, monthSpend) : '',
+    goals: `<h2>Savings goals</h2>${goalsSummary}`
+  };
+  const visible = tileOrder().filter(id => tileHtml[id]);
+  const tilesHtml = visible.map((id, i) => `
+      <div class="tile tile-${id}" data-tile="${id}"${layoutEditing ? ' draggable="true"' : ''}>
+        ${layoutEditing ? `<div class="tile-move">
+          <span aria-hidden="true">Drag to move</span>
+          <button type="button" data-tile-move="${id}:back" aria-label="Move ${TILES[id]} earlier"${i === 0 ? ' disabled' : ''}>↑</button>
+          <button type="button" data-tile-move="${id}:on" aria-label="Move ${TILES[id]} later"${i === visible.length - 1 ? ' disabled' : ''}>↓</button>
+        </div>` : ''}
+        ${tileHtml[id]}
+      </div>`).join('');
+
   return `
+    <input type="search" id="overview-search" class="overview-search" aria-label="Search all transactions" placeholder="Search all transactions by note or category" value="${escapeHtml(overviewSearch)}" autocomplete="off">
+    ${renderOverviewSearch()}
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
       <div style="flex:1">${rangePicker}</div>
       <button type="button" class="btn ghost" id="download-report-btn" style="font-size:0.78rem;padding:6px 14px;">Download report</button>
@@ -145,48 +225,65 @@ function renderOverview(){
     </div>
     ${alertsHtml}
     ${trendText ? `<div class="trend-insight">${trendText}</div>` : ''}
-    <div class="bento-grid">
-      <div class="tile tile-balance">
-        <div class="tile-label">Balance <span class="tile-range">${escapeHtml(rangeLabel)}</span></div>
-        <div class="tile-amount ${balClass}">${fmt(t.balance)}</div>
-      </div>
-      <div class="tile tile-income">
-        <div class="tile-label">Income <span class="tile-range">${escapeHtml(rangeLabel)}</span></div>
-        <div class="tile-amount">${fmt(t.income)}</div>
-      </div>
-      <div class="tile tile-expense">
-        <div class="tile-label">Expenses <span class="tile-range">${escapeHtml(rangeLabel)}</span></div>
-        <div class="tile-amount">${fmt(t.expense)}</div>
-      </div>
-      <div class="tile tile-stats">
-        <h2>Quick stats</h2>
-        <div class="stat-row"><span>Transactions</span><span>${txCount}</span></div>
-        <div class="stat-row"><span>Avg daily spend</span><span>${fmt(avgDaily)}</span></div>
-        ${topDay ? `<div class="stat-row"><span>Top spending day</span><span>${topDay.d} (${fmt(topDay.total)})</span></div>` : ''}
-        <div class="stat-row"><span>Days with expenses</span><span>${expDays.size}</span></div>
-      </div>
-      <div class="tile tile-categories">
-        <h2>Spending by category</h2>
-        ${catRows}
-      </div>
-      <div class="tile tile-chart">
-        ${renderChart(chartSeries)}
-      </div>
-      <div class="tile tile-ie-chart">
-        ${renderIncomeExpenseChart(ieSeries)}
-      </div>
-      <div class="tile tile-cat-chart">
-        <h2>Expenses by category</h2>
-        ${renderCategoryChart(t.byCategory)}
-      </div>
-      ${hasBudgets ? `<div class="tile tile-burndown">${renderBudgetBurndown(carryOver ? Object.fromEntries(Object.entries(budgets).map(([c,b]) => [c, b + Math.max(0, b - (prevSpend[c]||0))])) : budgets, monthSpend)}</div>` : ''}
-      <div class="tile tile-trend">
-        ${renderBalanceTrend(balSeries)}
-      </div>
-      <div class="tile tile-goals">
-        <h2>Savings goals</h2>
-        ${goalsSummary}
-      </div>
+    <div class="layout-actions">
+      ${layoutEditing ? '<button type="button" class="link-btn" id="reset-layout-btn">Reset to default</button>' : ''}
+      <button type="button" class="link-btn" id="edit-layout-btn">${layoutEditing ? 'Done' : 'Rearrange tiles'}</button>
+    </div>
+    <div class="bento-grid${layoutEditing ? ' arranging' : ''}">${tilesHtml}
     </div>
   `;
+}
+
+function attachOverviewHandlers(){
+  const search = document.getElementById('overview-search');
+  if(!search) return;
+  search.addEventListener('input', () => { overviewSearch = search.value; render(); });
+  const openAll = document.getElementById('overview-search-all');
+  if(openAll) openAll.addEventListener('click', () => {
+    txFilter = { query: overviewSearch, type: 'all', category: 'all', dateFrom: '', dateTo: '', tag: '' };
+    activeTab = 'transactions';
+    pendingFocus = '#filter-query';
+    render();
+  });
+
+  document.getElementById('edit-layout-btn').addEventListener('click', () => { layoutEditing = !layoutEditing; render(); });
+  const reset = document.getElementById('reset-layout-btn');
+  if(!reset) return;
+  reset.addEventListener('click', () => {
+    if(state.settings) delete state.settings.tileOrder;
+    save(); render();
+  });
+
+  // Buttons as well as dragging: HTML drag and drop needs a mouse.
+  document.querySelectorAll('[data-tile-move]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const [id, dir] = btn.dataset.tileMove.split(':');
+      const tile = btn.closest('.tile');
+      const target = dir === 'back' ? tile.previousElementSibling : tile.nextElementSibling;
+      if(!target) return;
+      moveTile(id, target.dataset.tile);
+      const same = document.querySelector(`[data-tile-move="${id}:${dir}"]:not([disabled])`);
+      (same || document.querySelector(`[data-tile-move^="${id}:"]:not([disabled])`)).focus();
+    });
+  });
+  let dragId = null;
+  document.querySelectorAll('.tile[draggable]').forEach(tile => {
+    tile.addEventListener('dragstart', e => {
+      dragId = tile.dataset.tile;
+      tile.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+    });
+    tile.addEventListener('dragend', () => { tile.classList.remove('dragging'); dragId = null; });
+    tile.addEventListener('dragover', e => {
+      if(!dragId) return;
+      e.preventDefault();
+      if(tile.dataset.tile !== dragId) tile.classList.add('drag-over');
+    });
+    tile.addEventListener('dragleave', e => { if(!tile.contains(e.relatedTarget)) tile.classList.remove('drag-over'); });
+    tile.addEventListener('drop', e => {
+      e.preventDefault();
+      tile.classList.remove('drag-over');
+      if(dragId) moveTile(dragId, tile.dataset.tile);
+    });
+  });
 }

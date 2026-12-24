@@ -231,10 +231,10 @@ function renderBudgetBurndown(budgets, monthSpend){
   `;
 }
 
-function wireTooltip(wrapSel, tipId, groups, formatter){
-  const wrap = document.querySelector(wrapSel);
+function wireTooltip(tipId, groups, formatter){
   const tip = document.getElementById(tipId);
-  if(!wrap || !tip || !groups.length) return;
+  if(!tip || !groups.length) return;
+  const wrap = tip.closest('.chart-wrap');
   const svg = wrap.querySelector('svg');
   const showTip = (g) => {
     const svgRect = svg.getBoundingClientRect();
@@ -258,16 +258,104 @@ function wireTooltip(wrapSel, tipId, groups, formatter){
   });
 }
 
+// Calendar grid of the last 13 weeks, one column per week, shaded by quartile of spend.
+function renderHeatmap(transactions, now){
+  const days = dailyExpenseSeries(transactions, now, 91);
+  const spent = days.map(d => d.total).filter(Boolean).sort((a, b) => a - b);
+  if(!spent.length) return '<h2>Daily spending</h2><div class="empty">No expenses in the last 13 weeks.</div>';
+  const cut = q => spent[Math.floor((spent.length - 1) * q)];
+  const cuts = [cut(0.25), cut(0.5), cut(0.75)];
+  const level = v => v ? 1 + cuts.filter(c => v > c).length : 0;
+
+  const step = 22, size = 19, left = 34, top = 20;
+  const offset = parseISO(days[0].date).getDay();
+  const weeks = Math.ceil((offset + days.length) / 7);
+  const W = left + weeks * step, H = top + 7 * step;
+  const months = [];
+  const firstMonthLength = days.findIndex((d, i) => i > 0 && d.date.endsWith('-01'));
+  const cells = days.map((d, i) => {
+    const week = Math.floor((offset + i) / 7), dow = (offset + i) % 7;
+    const x = left + week * step, y = top + dow * step;
+    const date = parseISO(d.date);
+    // Skip the first month's label when it is too short to fit beside the next one.
+    if(date.getDate() === 1 || (i === 0 && firstMonthLength > 14)){
+      months.push(`<text class="chart-small-label" x="${x}" y="13">${MONTH_NAMES[date.getMonth()]}</text>`);
+    }
+    const label = date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+    const tip = `${escapeHtml(label)}: <span class="val">${d.total ? fmt(d.total) : 'nothing spent'}</span>`;
+    return `<rect class="heat-cell heat-${level(d.total)}" x="${x}" y="${y}" width="${size}" height="${size}" rx="4" data-tip="${escapeHtml(tip)}" data-cx="${x + size / 2}" data-top="${y}"></rect>`;
+  }).join('');
+  const dayLabels = [1, 3, 5].map(d => `<text class="chart-small-label" x="0" y="${top + d * step + 14}">${DAY_NAMES[d]}</text>`).join('');
+  const max = days.reduce((a, b) => b.total > a.total ? b : a);
+  return `
+    <h2>Daily spending</h2>
+    <p class="card-help">Last 13 weeks. You spent on ${spent.length} of 91 days.</p>
+    <div class="chart-wrap heat-wrap">
+      <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Daily spending for the last 13 weeks. Highest day: ${max.date}, ${fmt(max.total)}.">${months.join('')}${dayLabels}${cells}</svg>
+      <div class="chart-tooltip" id="heat-tooltip"></div>
+    </div>
+    <div class="heat-legend" aria-hidden="true">Less ${[0, 1, 2, 3, 4].map(l => `<span class="heat-swatch heat-${l}"></span>`).join('')} More</div>
+  `;
+}
+
+function renderCategoryTrends(transactions, now){
+  const { cols, series } = monthlyCategorySeries(transactions, now);
+  if(!series.length) return '<h2>Category trends</h2><div class="empty">No expenses in the last 6 months.</div>';
+  const color = cat => cat === REST_LABEL ? 'var(--text-dimmer)' : categoryColor(cat);
+  const W = window.innerWidth <= 640 ? 320 : 400, H = 230;
+  const padTop = 26, padBottom = 26;
+  const slot = W / cols.length;
+  const max = Math.max(...cols.map(c => c.total));
+  const baseY = H - padBottom;
+  const x = i => slot * i + slot / 2;
+  const y = v => baseY - (v / max) * (baseY - padTop);
+
+  let floor = cols.map(() => 0);
+  const areas = series.map(s => {
+    const ceil = floor.map((v, i) => v + s.values[i]);
+    const upper = ceil.map((v, i) => `${x(i)},${y(v)}`);
+    const lower = floor.map((v, i) => `${x(i)},${y(v)}`).reverse();
+    floor = ceil;
+    return `<path class="stack-area" d="M${upper.concat(lower).join(' L')} Z" fill="${color(s.cat)}"></path>`;
+  }).join('');
+
+  const months = cols.map((c, i) => {
+    const parts = series.filter(s => s.values[i]).reverse();
+    const tip = `${escapeHtml(c.label)}: <span class="val">${fmt(c.total)}</span>` + parts.map(s =>
+      `<br><span class="legend-dot" style="background:${color(s.cat)}"></span> ${escapeHtml(s.cat)} ${fmt(s.values[i])}`).join('');
+    const spoken = `${c.label}: ${fmt(c.total)}. ${parts.map(s => `${s.cat} ${fmt(s.values[i])}`).join(', ')}`;
+    return `
+      <g class="stack-month" tabindex="0" role="img" aria-label="${escapeHtml(spoken)}" data-tip="${escapeHtml(tip)}" data-cx="${x(i)}" data-top="${y(c.total)}">
+        <line class="stack-guide" x1="${x(i)}" x2="${x(i)}" y1="${y(c.total)}" y2="${baseY}"></line>
+        ${c.total ? `<text class="chart-small-label strong" x="${x(i)}" y="13" text-anchor="middle">${formatMoneyCompact(c.total, userCurrency())}</text>` : ''}
+        <text class="chart-small-label" x="${x(i)}" y="${H - 6}" text-anchor="middle">${c.label}</text>
+        <rect class="chart-hit" x="${slot * i}" y="0" width="${slot}" height="${H}"></rect>
+      </g>`;
+  }).join('');
+
+  return `
+    <h2>Category trends</h2>
+    <p class="card-help">Monthly spending by category, last 6 months.</p>
+    <div class="chart-wrap stack-wrap">
+      <svg class="chart-svg" viewBox="0 0 ${W} ${H}">${areas}<line class="chart-baseline" x1="0" x2="${W}" y1="${baseY}" y2="${baseY}"></line>${months}</svg>
+      <div class="chart-tooltip" id="stack-tooltip"></div>
+    </div>
+    <div class="stack-legend">${series.map(s => `<span class="chart-legend-item"><span class="legend-dot" style="background:${color(s.cat)}"></span>${escapeHtml(s.cat)}</span>`).join('')}</div>
+  `;
+}
+
 function attachChartHandlers(){
-  wireTooltip('.chart-wrap:not(.ie-chart-wrap):not(.trend-chart-wrap)', 'chart-tooltip',
+  wireTooltip('chart-tooltip',
     document.querySelectorAll('.chart-bar-group'),
     g => `${escapeHtml(g.dataset.month)} — <span class="val">${escapeHtml(g.dataset.value)}</span>`
   );
-  wireTooltip('.ie-chart-wrap', 'ie-chart-tooltip',
+  wireTooltip('ie-chart-tooltip',
     document.querySelectorAll('.ie-bar-group'),
     g => `${escapeHtml(g.dataset.month)}<br><span style="color:var(--income-text)">+${escapeHtml(g.dataset.income)}</span> · <span style="color:var(--expense-text)">-${escapeHtml(g.dataset.expense)}</span>`
   );
-  wireTooltip('.trend-chart-wrap', 'trend-tooltip',
+  wireTooltip('heat-tooltip', document.querySelectorAll('.heat-cell'), g => g.dataset.tip);
+  wireTooltip('stack-tooltip', document.querySelectorAll('.stack-month'), g => g.dataset.tip);
+  wireTooltip('trend-tooltip',
     document.querySelectorAll('.trend-point'),
     g => `${escapeHtml(g.dataset.month)} — <span class="val">${escapeHtml(g.dataset.value)}</span>`
   );
