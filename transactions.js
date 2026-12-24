@@ -148,7 +148,7 @@ function renderEditForm(tx){
         </div>
         <div class="field" style="flex: 1;">
           <label for="edit-tags">Tags</label>
-          <input type="text" id="edit-tags" value="${tx.tags ? tx.tags.map(t => '#' + t).join(' ') : ''}">
+          <input type="text" id="edit-tags" value="${tx.tags ? escapeHtml(tx.tags.map(t => '#' + t).join(' ')) : ''}">
         </div>
       </div>
       <div class="split-zone">
@@ -379,7 +379,7 @@ function isFiltering(){ return !!txFilter.query.trim() || txFilter.type !== 'all
 
 function renderTransactions(t){
   const cats = txType === 'income' ? incomeCats() : expenseCats();
-  const catOptions = cats.map(c => `<option value="${c}">${c}</option>`).join('');
+  const catOptions = cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
   const budgets = (state.settings && state.settings.budgets) || {};
 
   const filtered = filterTransactions(state.transactions, txFilter);
@@ -617,7 +617,7 @@ function renderTransactions(t){
           <div class="field">
             <label for="rec-category">Category</label>
             <select id="rec-category">
-              ${expenseCats().map(c => `<option value="${c}">${c}</option>`).join('')}
+              ${categoryOptions('expense')}
             </select>
           </div>
         </div>
@@ -655,7 +655,7 @@ function renderTransactions(t){
     <datalist id="note-suggestions">${Array.from(new Set(state.transactions.map(t => t.note).filter(Boolean))).slice(0, 50).map(n => `<option value="${escapeHtml(n)}">`).join('')}</datalist>
     <div class="card">
       <h2>Backup</h2>
-      <p class="card-help">Your data lives only in this browser. Export a backup so clearing browser data can't wipe it.</p>
+      <p class="card-help">Your data is stored in your account in the cloud, with a copy in this browser. A backup file gives you a copy of your own.</p>
       <div class="backup-actions">
         <button type="button" class="btn ghost" id="export-json-btn">Export backup (JSON)</button>
         <button type="button" class="btn ghost" id="export-csv-btn">Export transactions (CSV)</button>
@@ -763,8 +763,7 @@ async function importBackupFile(file){
     return;
   }
   if(!data.settings.currency && state.settings && state.settings.currency) data.settings.currency = state.settings.currency;
-  [data.transactions, data.goals, data.recurring, data.trash].forEach(list => list.forEach(x => { if(!x.id) x.id = uid(); }));
-  state = data;
+  state = normalizeState(data);
   editingId = null;
   hideToast();
   backupStatus = { msg: `Imported ${data.transactions.length} transactions and ${data.goals.length} goals.`, isError: false };
@@ -1037,7 +1036,7 @@ function attachTransactionHandlers(t){
     if(recTypeSel && recCatSel){
       recTypeSel.addEventListener('change', () => {
         const list = recTypeSel.value === 'income' ? incomeCats() : expenseCats();
-        recCatSel.innerHTML = list.map(c => `<option value="${c}">${c}</option>`).join('');
+        recCatSel.innerHTML = list.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
       });
     }
     addRecBtn.addEventListener('click', () => {

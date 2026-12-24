@@ -66,7 +66,7 @@ function renderDaily(){
     : `<div class="empty">No entries on this day. Add one below.</div>`;
 
   const cats = dailyType === 'income' ? incomeCats() : expenseCats();
-  const catOptions = cats.map(c => `<option value="${c}">${c}</option>`).join('');
+  const catOptions = cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
 
   return `
     <div class="card">

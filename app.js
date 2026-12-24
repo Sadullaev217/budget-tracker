@@ -1,5 +1,3 @@
-const STORAGE_PREFIX = 'ledger-data-v1';
-function userStorageKey(id){ return STORAGE_PREFIX + ':' + id; }
 const EXPENSE_CATS = ['Food','Housing','Transport','Utilities','Entertainment','Health','Other'];
 const INCOME_CATS = ['Salary','Freelance','Gift','Other'];
 
@@ -30,6 +28,7 @@ let authMode = 'signin';
 let authError = '';
 let authMessage = '';
 let syncStatus = 'synced';
+let loadFailed = false;
 
 // localISO, toCents, fmt, escapeHtml, migrateData, sumTotals, sumDay and
 // monthlyExpenseSeries live in lib.js (loaded first, and unit-tested).
@@ -55,8 +54,6 @@ function toggleTheme(){
 const SUN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>';
 const MOON_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5Z"></path></svg>';
 
-function uid(){ return Math.random().toString(36).slice(2,10); }
-
 function userCurrency(){
   const c = state.settings && state.settings.currency;
   return CURRENCIES.includes(c) ? c : DEFAULT_CURRENCY;
@@ -67,6 +64,8 @@ function fmt(cents){ return formatMoney(cents, userCurrency()); }
 // Auth (Supabase signIn, signUp, renderAuthScreen, attachAuthHandlers) → auth.js
 
 async function signOut(){
+  sync.close();
+  loadFailed = false;
   await sb.auth.signOut();
   currentUser = null;
   currentUserId = null;
@@ -86,51 +85,95 @@ async function signOut(){
   render();
 }
 
+// This device's copy, so the app works offline and unsent changes survive a reload.
+const syncStore = {
+  key: id => 'ledger-sync-v1:' + id,
+  oldKey: id => 'ledger-data-v1:' + id,   // written by versions before sync.js
+  read(id){
+    try{
+      const copy = JSON.parse(localStorage.getItem(this.key(id)));
+      if(copy && copy.state) return copy;
+      const old = JSON.parse(localStorage.getItem(this.oldKey(id)));
+      return old ? { state: old } : null;
+    }catch(e){ return null; }
+  },
+  write(id, copy){
+    try{
+      localStorage.setItem(this.key(id), JSON.stringify(copy));
+      localStorage.removeItem(this.oldKey(id));
+      return true;
+    }catch(e){ return false; }
+  }
+};
+
+// supabase-js reports failures, including no connection, in `error`; it doesn't throw.
+const CLOUD_TIMEOUT = 15000;
+const syncCloud = {
+  async read(id){
+    const { data, error } = await sb.from('user_data').select('data, updated_at').eq('user_id', id)
+      .abortSignal(AbortSignal.timeout(CLOUD_TIMEOUT)).maybeSingle();
+    if(error) throw error;
+    return data && { data: data.data, rev: data.updated_at };
+  },
+  async write(id, data, rev){
+    const row = { data, updated_at: new Date().toISOString() };
+    const table = sb.from('user_data');
+    const query = rev === null
+      ? table.insert({ user_id: id, ...row })
+      : table.update(row).eq('user_id', id).eq('updated_at', rev);
+    const { data: rows, error } = await query.select('updated_at').abortSignal(AbortSignal.timeout(CLOUD_TIMEOUT));
+    if(error && error.code === '23505') return null;   // another device created the row first
+    if(error) throw error;
+    return rows.length ? rows[0].updated_at : null;
+  }
+};
+
+let syncRetryTimer = null;
+const sync = createSync({
+  cloud: syncCloud,
+  store: syncStore,
+  normalize: normalizeState,
+  getState: () => state,
+  setState: next => { state = next; },
+  onStatus: status => { syncStatus = status; updateSyncDot(); },
+  onRemoteChange: () => render(),
+  retryLater: fn => { clearTimeout(syncRetryTimer); syncRetryTimer = setTimeout(fn, 30000); }
+});
+
+// Pick up other devices' changes, and send unsent ones, on return to the app.
+function refreshFromCloud(){
+  if(!currentUser) return;
+  if(loadFailed) retryLoad();
+  else sync.flush(true);
+}
+window.addEventListener('online', refreshFromCloud);
+document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible') refreshFromCloud(); });
+
 async function loadUserData(){
-  state = { transactions: [], goals: [], recurring: [], recurringGenerated: {} };
-  try {
-    if(currentUserId){
-      const { data } = await sb.from('user_data').select('data').eq('user_id', currentUserId).maybeSingle();
-      if(data && data.data){
-        const { data: migrated, changed } = migrateData(data.data);
-        state = migrated;
-        if(!state.recurring) state.recurring = [];
-        if(!state.recurringGenerated) state.recurringGenerated = {};
-        if(!state.trash) state.trash = [];
-        try{ localStorage.setItem(userStorageKey(currentUserId), JSON.stringify(state)); }catch(e){}
-        if(changed) save();
-        generateRecurring();
-        purgeOldTrash();
-        checkBillReminders();
-        return;
-      }
-    }
-  } catch(e) {}
-  try{
-    const raw = localStorage.getItem(userStorageKey(currentUserId));
-    if(raw){
-      const { data: migrated, changed } = migrateData(JSON.parse(raw));
-      state = migrated;
-      if(!state.recurring) state.recurring = [];
-      if(!state.recurringGenerated) state.recurringGenerated = {};
-      if(!state.trash) state.trash = [];
-      if(changed) save();
-    }
-  }catch(e){}
-  generateRecurring();
-  purgeOldTrash();
-  checkBillReminders();
+  state = normalizeState({});
+  loadFailed = !(await sync.open(currentUserId));
+  if(loadFailed) return;
   if(state.settings && state.settings.theme){
     document.documentElement.setAttribute('data-theme', state.settings.theme);
     try{ localStorage.setItem(THEME_KEY, state.settings.theme); }catch(e){}
   }
+  generateRecurring();
+  purgeOldTrash();
+  checkBillReminders();
+  save();
+}
+async function retryLoad(){
+  await loadUserData();
+  render();
 }
 
 // Auto-generate transactions from recurring templates for the current month.
 function generateRecurring(){
-  const { entries, generated } = generateRecurringEntries(state.recurring, state.recurringGenerated || {}, new Date(), uid);
+  // The id comes from the template and date, so two devices create the same entry, not two.
+  const { entries, generated } = generateRecurringEntries(state.recurring, state.recurringGenerated, new Date(), key => 'rec-' + key.replace(':', '-'));
   if(!entries.length) return;
-  entries.forEach(e => state.transactions.push(e));
+  const known = new Set([...state.transactions, ...state.trash].map(t => t.id));
+  state.transactions.push(...entries.filter(e => !known.has(e.id)));
   Object.assign(state.recurringGenerated, generated);
   save();
 }
@@ -170,32 +213,23 @@ async function restoreSession(){
   render();
 }
 
-async function save(){
-  if(!currentUser) return;
+function save(){
+  if(!currentUser || loadFailed) return;
   state.v = DATA_VERSION;
-  try{ localStorage.setItem(userStorageKey(currentUserId), JSON.stringify(state)); }catch(e){}
-  syncStatus = 'syncing';
-  updateSyncDot();
-  try {
-    if(currentUserId){
-      await sb.from('user_data').upsert({
-        user_id: currentUserId,
-        data: state,
-        updated_at: new Date().toISOString()
-      });
-      syncStatus = 'synced';
-    }
-  } catch(e) {
-    syncStatus = 'offline';
-  }
-  updateSyncDot();
+  sync.save();
 }
+const SYNC_LABELS = {
+  synced: 'Data synced',
+  syncing: 'Syncing…',
+  offline: 'Not uploaded yet. Saved on this device.',
+  unsaved: 'Not saved. This browser has no storage left and the cloud can\'t be reached.'
+};
 function updateSyncDot(){
   const el = document.getElementById('sync-dot');
   if(!el) return;
   el.className = 'sync-dot ' + syncStatus;
-  el.setAttribute('aria-label', syncStatus === 'synced' ? 'Data synced' : syncStatus === 'syncing' ? 'Syncing…' : 'Offline — saved locally');
-  el.title = el.getAttribute('aria-label');
+  el.setAttribute('aria-label', SYNC_LABELS[syncStatus]);
+  el.title = SYNC_LABELS[syncStatus];
 }
 
 function addTransaction(data){
@@ -421,6 +455,20 @@ function render(){
     restoreFocus(focusSel);
     return;
   }
+  if(loadFailed){
+    app.innerHTML = `
+      <div class="auth-wrap">
+        <div class="auth-card" role="alert">
+          <h1 class="auth-title">Couldn't load your data</h1>
+          <p class="auth-tagline">Check your connection and try again. Nothing in your account has changed.</p>
+          <button type="button" class="btn" id="retry-load-btn" style="width:100%;">Try again</button>
+          <div class="auth-forgot"><button type="button" class="link-btn" id="retry-signout-btn">Sign out</button></div>
+        </div>
+      </div>`;
+    document.getElementById('retry-load-btn').addEventListener('click', e => { e.target.disabled = true; retryLoad(); });
+    document.getElementById('retry-signout-btn').addEventListener('click', signOut);
+    return;
+  }
 
   const t = totals();
   const today = new Date().toLocaleDateString(undefined, { weekday:'short', year:'numeric', month:'short', day:'numeric' });
@@ -435,7 +483,7 @@ function render(){
       <div class="header-actions">
         <div>
           <div class="today">${today}</div>
-          <div class="signed-in-as">signed in as <strong>${escapeHtml(currentUser)}</strong> <span class="sync-dot ${syncStatus}" id="sync-dot" aria-label="${syncStatus === 'synced' ? 'Data synced' : syncStatus === 'syncing' ? 'Syncing…' : 'Offline — saved locally'}" title="${syncStatus === 'synced' ? 'Data synced' : syncStatus === 'syncing' ? 'Syncing…' : 'Offline — saved locally'}"></span></div>
+          <div class="signed-in-as">signed in as <strong>${escapeHtml(currentUser)}</strong> <span class="sync-dot" id="sync-dot" role="img"></span></div>
         </div>
         <button type="button" class="theme-toggle" id="theme-toggle" aria-label="${isDark ? 'Switch to light mode' : 'Switch to dark mode'}">${isDark ? SUN_ICON : MOON_ICON}</button>
         <button type="button" class="btn ghost" id="sign-out-btn" style="padding:9px 16px; font-size:0.78rem;">Sign out</button>
@@ -457,6 +505,8 @@ function render(){
   if(themeBtn) themeBtn.addEventListener('click', toggleTheme);
   const signOutBtn = document.getElementById('sign-out-btn');
   if(signOutBtn) signOutBtn.addEventListener('click', signOut);
+
+  updateSyncDot();
 
   const panels = document.getElementById('panels');
   if(activeTab === 'overview') panels.innerHTML = renderOverview();

@@ -1,12 +1,13 @@
 // Service worker — caches the app shell so the tracker works offline.
 // Network-first for all requests: always try the network, fall back to cache.
-const CACHE_NAME = 'ledger-v4';
+const CACHE_NAME = 'ledger-v5';
 
 const APP_SHELL = [
   './',
   './index.html',
   './style.css',
   './lib.js',
+  './sync.js',
   './auth.js',
   './chart.js',
   './calendar.js',

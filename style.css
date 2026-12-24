@@ -259,7 +259,7 @@ body{
 }
 .sync-dot.synced{ background: var(--income); }
 .sync-dot.syncing{ background: var(--gold-soft); animation: pulse-dot 1s ease infinite; }
-.sync-dot.offline{ background: var(--expense); }
+.sync-dot.offline, .sync-dot.unsaved{ background: var(--expense); }
 @keyframes pulse-dot{ 0%,100%{ opacity: 1; } 50%{ opacity: 0.3; } }
 
 .tile-label{

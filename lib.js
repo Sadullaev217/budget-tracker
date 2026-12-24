@@ -65,6 +65,23 @@ function migrateData(data){
   return { data: out, changed: true };
 }
 
+// Stored or imported data in the shape the app expects: current version, every list
+// present, and a unique id on each item (merging devices matches items by id).
+function normalizeState(raw){
+  const { data } = migrateData(raw);
+  ['transactions', 'goals', 'recurring', 'trash'].forEach(key => {
+    const seen = new Set();
+    data[key] = (Array.isArray(data[key]) ? data[key] : []).map(item => {
+      const id = item.id && !seen.has(item.id) ? item.id : uid();
+      seen.add(id);
+      return item.id === id ? item : { ...item, id };
+    });
+  });
+  if(!isPlainObject(data.recurringGenerated)) data.recurringGenerated = {};
+  return data;
+}
+function uid(){ return Math.random().toString(36).slice(2, 10); }
+
 // Backup files are outside input: each clean* helper copies only known fields and
 // drops values of the wrong shape. A new stored field has to be added here, or a
 // restore will lose it.
@@ -110,7 +127,9 @@ function cleanSettings(raw){
   const out = {};
   if(CURRENCIES.includes(s.currency)) out.currency = s.currency;
   if(s.theme === 'light' || s.theme === 'dark') out.theme = s.theme;
-  if(isPlainObject(s.budgets)) out.budgets = s.budgets;
+  if(isPlainObject(s.budgets)){
+    out.budgets = Object.fromEntries(Object.entries(s.budgets).map(([cat, v]) => [cat, Math.round(Number(v))]).filter(([, v]) => v > 0));
+  }
   ['customExpenseCats', 'customIncomeCats', 'accounts', 'tileOrder'].forEach(k => { if(Array.isArray(s[k])) out[k] = s[k].map(String); });
   ['budgetCarryOver', 'billReminders', 'onboarded'].forEach(k => { if(typeof s[k] === 'boolean') out[k] = s[k]; });
   if(Array.isArray(s.templates)){
@@ -124,6 +143,17 @@ function cleanSettings(raw){
         return tpl;
       });
   }
+  return out;
+}
+
+function cleanRecurring(r){
+  const out = { ...r, id: cleanId(r.id), type: r.type === 'income' ? 'income' : 'expense', amount: Math.round(Number(r.amount)) };
+  const inRange = { dayOfMonth: [1, 31], dayOfWeek: [0, 6], monthOfYear: [1, 12] };
+  Object.entries(inRange).forEach(([key, [min, max]]) => {
+    if(key in r && !(Number.isInteger(r[key]) && r[key] >= min && r[key] <= max)) delete out[key];
+  });
+  ['startDate', 'activeFrom'].forEach(key => { if(key in r && !ISO_DATE.test(String(r[key]))) delete out[key]; });
+  ['category', 'note'].forEach(key => { if(key in r) out[key] = String(r[key]); });
   return out;
 }
 
@@ -143,8 +173,8 @@ function parseBackup(obj){
   if(badGoal >= 0) return { error: `Goal ${badGoal + 1} in the file is invalid.` };
   const { data } = migrateData(obj);
   const recurring = (Array.isArray(data.recurring) ? data.recurring : [])
-    .filter(isPlainObject)
-    .map(r => ({ ...r, id: cleanId(r.id), type: r.type === 'income' ? 'income' : 'expense' }));
+    .filter(r => isPlainObject(r) && Number.isFinite(Number(r.amount)))
+    .map(cleanRecurring);
   const trash = (Array.isArray(data.trash) ? data.trash : [])
     .filter(t => okTx(t) && !Number.isNaN(Date.parse(t._deletedAt)))
     .map(t => ({ ...cleanTransaction(t), _deletedAt: new Date(t._deletedAt).toISOString() }));
@@ -393,7 +423,7 @@ function generateRecurringEntries(recurring, recurringGenerated, now, idFn){
       const key = recurringKey(r, date);
       if(recurringGenerated[key]) return;
       entries.push({
-        id: idFn(), type: r.type, amount: r.amount, category: r.category,
+        id: idFn(key), type: r.type, amount: r.amount, category: r.category,
         date, note: r.note ? `${r.note} (recurring)` : '(recurring)'
       });
       generated[key] = true;
@@ -475,5 +505,5 @@ function monthlyCategorySeries(transactions, now, months = 6, top = 6){
 }
 
 if(typeof module !== 'undefined' && module.exports){
-  module.exports = { DATA_VERSION, CURRENCIES, DEFAULT_CURRENCY, CAT_COLORS, DAY_NAMES, MONTH_NAMES, toCents, amountError, formatMoney, formatMoneyCompact, localISO, escapeHtml, migrateData, parseBackup, transactionsToCSV, filterTransactions, currentMonthByCategory, previousMonthByCategory, sumTotals, sumDay, monthlyExpenseSeries, monthlyIncomeExpenseSeries, balanceOverTime, mergeCats, generateRecurringEntries, isOverBudget, dateRange, categoryColor, dailyExpenseSeries, monthlyCategorySeries, REST_LABEL, recurringDates, nextRecurringDate, checkSplits, exportRows };
+  module.exports = { DATA_VERSION, CURRENCIES, DEFAULT_CURRENCY, CAT_COLORS, DAY_NAMES, MONTH_NAMES, toCents, amountError, formatMoney, formatMoneyCompact, localISO, escapeHtml, migrateData, normalizeState, parseBackup, transactionsToCSV, filterTransactions, currentMonthByCategory, previousMonthByCategory, sumTotals, sumDay, monthlyExpenseSeries, monthlyIncomeExpenseSeries, balanceOverTime, mergeCats, generateRecurringEntries, isOverBudget, dateRange, categoryColor, dailyExpenseSeries, monthlyCategorySeries, REST_LABEL, recurringDates, nextRecurringDate, checkSplits, exportRows };
 }
