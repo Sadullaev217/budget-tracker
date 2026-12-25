@@ -115,7 +115,7 @@ function renderOverview(){
     const spent = monthSpend[cat] || 0;
     const pct = spent / effective;
     const carryLabel = carry > 0 ? ` (incl. ${fmt(carry)} carry-over)` : '';
-    if(pct >= 1){
+    if(spent > effective){
       alertRows.push(`<div class="budget-alert over"><span class="alert-cat">${escapeHtml(cat)}</span> over budget — ${fmt(spent)} of ${fmt(effective)} spent${carryLabel}</div>`);
     } else if(pct >= ALERT_THRESHOLD){
       alertRows.push(`<div class="budget-alert warn"><span class="alert-cat">${escapeHtml(cat)}</span> at ${Math.round(pct * 100)}% — ${fmt(spent)} of ${fmt(effective)} spent${carryLabel}</div>`);

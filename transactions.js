@@ -10,6 +10,7 @@
 
 let editingId = null;
 let editingRecurringId = null;
+let editingTransferId = null;
 // Number of split rows shown in the new-entry and edit forms; 0 means not split.
 let splitCount = 0;
 let editSplitCount = 0;
@@ -347,9 +348,44 @@ function saveRecurringEdit(){
 }
 
 const TRANSFERS_SHOWN = 10;
+function renderTransferFields(prefix, t){
+  return `
+      <div class="form-row">
+        <div class="field">
+          <label for="${prefix}-amount">Amount</label>
+          <input type="number" id="${prefix}-amount" placeholder="0.00" min="0" step="0.01" inputmode="decimal" value="${t.amount ? (t.amount / 100).toFixed(2) : ''}">
+        </div>
+        <div class="field">
+          <label for="${prefix}-from">From</label>
+          <select id="${prefix}-from">${accountOptions(t.from)}</select>
+        </div>
+        <div class="field">
+          <label for="${prefix}-to">To</label>
+          <select id="${prefix}-to">${accountOptions(t.to)}</select>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="field">
+          <label for="${prefix}-date">Date</label>
+          <input type="date" id="${prefix}-date" value="${escapeHtml(t.date)}">
+        </div>
+        <div class="field" style="flex: 2;">
+          <label for="${prefix}-note">Note (optional)</label>
+          <input type="text" id="${prefix}-note" placeholder="e.g. credit card payment" value="${escapeHtml(t.note || '')}">
+        </div>
+      </div>`;
+}
 function renderTransfers(){
   const list = state.transfers.slice().sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
-  const line = t => `
+  const older = list.slice(TRANSFERS_SHOWN);
+  const line = t => t.id === editingTransferId ? `
+    <form class="ledger-line editing" id="transfer-edit-form">
+      ${renderTransferFields('transfer-edit', t)}
+      <div class="edit-actions">
+        <button type="submit" class="btn">Save</button>
+        <button type="button" class="btn ghost" id="transfer-edit-cancel">Cancel</button>
+      </div>
+    </form>` : `
     <div class="ledger-line">
       <div class="info">
         <span class="desc">${escapeHtml(t.from)} to ${escapeHtml(t.to)}</span>
@@ -358,6 +394,7 @@ function renderTransfers(){
       </div>
       <div class="right">
         <span class="amt">${fmt(t.amount)}</span>
+        <button type="button" class="del edit" data-edit-transfer="${escapeHtml(t.id)}" aria-label="Edit transfer of ${fmt(t.amount)} from ${escapeHtml(t.from)} to ${escapeHtml(t.to)}">${EDIT_ICON}</button>
         <button type="button" class="del" data-del-transfer="${escapeHtml(t.id)}" aria-label="Delete transfer of ${fmt(t.amount)} from ${escapeHtml(t.from)} to ${escapeHtml(t.to)}"><span aria-hidden="true">✕</span></button>
       </div>
     </div>`;
@@ -365,46 +402,56 @@ function renderTransfers(){
     <div class="card">
       <h2>Transfers</h2>
       <p class="card-help">Move money between your accounts. Record credit card payments here, so the spending isn't counted twice.</p>
-      <div class="form-row">
-        <div class="field">
-          <label for="transfer-amount">Amount</label>
-          <input type="number" id="transfer-amount" placeholder="0.00" min="0" step="0.01" inputmode="decimal">
-        </div>
-        <div class="field">
-          <label for="transfer-from">From</label>
-          <select id="transfer-from">${accountOptions()}</select>
-        </div>
-        <div class="field">
-          <label for="transfer-to">To</label>
-          <select id="transfer-to">${accountOptions(accounts()[1])}</select>
-        </div>
-      </div>
-      <div class="form-row">
-        <div class="field">
-          <label for="transfer-date">Date</label>
-          <input type="date" id="transfer-date" value="${todayISO()}">
-        </div>
-        <div class="field" style="flex: 2;">
-          <label for="transfer-note">Note (optional)</label>
-          <input type="text" id="transfer-note" placeholder="e.g. credit card payment">
-        </div>
-      </div>
+      ${renderTransferFields('transfer', { from: accounts()[0], to: accounts()[1], date: todayISO() })}
       <button type="button" class="btn" id="add-transfer-btn">Add transfer</button>
       ${list.slice(0, TRANSFERS_SHOWN).map(line).join('')}
-      ${list.length > TRANSFERS_SHOWN ? `<details><summary>${list.length - TRANSFERS_SHOWN} older transfers</summary>${list.slice(TRANSFERS_SHOWN).map(line).join('')}</details>` : ''}
+      ${older.length ? `<details${older.some(t => t.id === editingTransferId) ? ' open' : ''}><summary>${older.length} older transfers</summary>${older.map(line).join('')}</details>` : ''}
     </div>`;
 }
-function addTransfer(){
-  const el = name => document.getElementById('transfer-' + name);
+// Returns the form's values, or null after showing what needs fixing.
+function readTransfer(prefix){
+  const el = name => document.getElementById(`${prefix}-${name}`);
   const from = el('from').value, to = el('to').value;
   if(!validateFields([
     [el('amount'), amountError(el('amount').value)],
     [el('to'), from === to ? 'Choose two different accounts.' : ''],
     [el('date'), el('date').value ? '' : 'Choose a date.']
-  ])) return;
-  state.transfers.push({ id: uid(), amount: toCents(el('amount').value), from, to, date: el('date').value, note: el('note').value.trim() });
+  ])) return null;
+  return { amount: toCents(el('amount').value), from, to, date: el('date').value, note: el('note').value.trim() };
+}
+function addTransfer(){
+  const values = readTransfer('transfer');
+  if(!values) return;
+  state.transfers.push({ id: uid(), ...values });
   clearFields(['transfer-amount', 'transfer-note']);
   save(); render();
+}
+const TRANSFER_EDIT_FIELDS = ['amount', 'from', 'to', 'date', 'note'].map(f => 'transfer-edit-' + f);
+function startTransferEdit(id){
+  clearFields(TRANSFER_EDIT_FIELDS);
+  editingTransferId = id;
+  pendingFocus = '#transfer-edit-amount';
+  render();
+}
+function stopTransferEdit(){
+  clearFields(TRANSFER_EDIT_FIELDS);
+  const id = editingTransferId;
+  editingTransferId = null;
+  render();
+  const btn = document.querySelector(`[data-edit-transfer="${CSS.escape(id)}"]`);
+  if(!btn) return;
+  const older = btn.closest('details');
+  if(older) older.open = true;
+  btn.focus();
+}
+function saveTransferEdit(){
+  const t = state.transfers.find(x => x.id === editingTransferId);
+  if(!t){ stopTransferEdit(); return; }
+  const values = readTransfer('transfer-edit');
+  if(!values) return;
+  Object.assign(t, values);
+  save();
+  stopTransferEdit();
 }
 function deleteTransfer(id){
   const idx = state.transfers.findIndex(t => t.id === id);
@@ -1126,6 +1173,14 @@ function attachTransactionHandlers(t){
   document.querySelectorAll('[data-del-transfer]').forEach(btn => {
     btn.addEventListener('click', () => deleteTransfer(btn.dataset.delTransfer));
   });
+  document.querySelectorAll('[data-edit-transfer]').forEach(btn => {
+    btn.addEventListener('click', () => startTransferEdit(btn.dataset.editTransfer));
+  });
+  const transferEditForm = document.getElementById('transfer-edit-form');
+  if(transferEditForm){
+    transferEditForm.addEventListener('submit', e => { e.preventDefault(); saveTransferEdit(); });
+    document.getElementById('transfer-edit-cancel').addEventListener('click', stopTransferEdit);
+  }
 
   // Monthly budgets
   const saveBudgetsBtn = document.getElementById('save-budgets-btn');
