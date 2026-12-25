@@ -115,6 +115,22 @@ async function signOut(){
   render();
 }
 
+// Deletes the account and its data for good. Returns an error message if that failed;
+// nothing on this device changes until the server has confirmed the deletion.
+async function deleteAccount(){
+  const id = currentUserId;
+  if(demo || !id) return 'There is no account to delete.';
+  if(!navigator.onLine) return 'You are offline. Connect to the internet and try again.';
+  const { error } = await withTimeout(sb.rpc('delete_my_account'), CLOUD_TIMEOUT).catch(error => ({ error }));
+  if(error) return 'Could not confirm that your account was deleted. Try again in a moment.';
+  sync.close();
+  syncStore.remove(id);
+  await signOut();
+  authMessage = 'Your account and its data have been deleted.';
+  render();
+  return '';
+}
+
 // This device's copy, so the app works offline and unsent changes survive a reload.
 const syncStore = {
   key: id => 'ledger-sync-v1:' + id,
@@ -133,6 +149,10 @@ const syncStore = {
       localStorage.removeItem(this.oldKey(id));
       return true;
     }catch(e){ return false; }
+  },
+  remove(id){
+    localStorage.removeItem(this.key(id));
+    localStorage.removeItem(this.oldKey(id));
   }
 };
 

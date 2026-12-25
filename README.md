@@ -19,6 +19,7 @@ A budget tracker built with vanilla HTML, CSS and JavaScript. There is no build 
 - **Daily**: a calendar with each day's entries
 - **Savings goals**: targets with deadlines and a history of money added and taken out
 - **Export and backup**: JSON backup and restore, CSV, Excel and a printable report
+- **Account deletion**: removes the account and all its data from inside the app
 - **Darkwave design**, with a dark theme by default and a light one
 
 ## Run it
@@ -42,6 +43,15 @@ create table user_data (
 alter table user_data enable row level security;
 create policy "Users access own data" on user_data
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- Lets signed-in users delete their own account, and no one else's.
+create or replace function public.delete_my_account() returns void
+language sql security definer set search_path = '' as $$
+  delete from public.user_data where user_id = auth.uid();
+  delete from auth.users where id = auth.uid();
+$$;
+revoke execute on function public.delete_my_account() from public, anon;
+grant execute on function public.delete_my_account() to authenticated;
 ```
 
 ## Data and privacy
@@ -49,6 +59,8 @@ create policy "Users access own data" on user_data
 You sign in with an email address and password. Supabase handles the sign-in and stores your ledger (transactions, goals, budgets and settings) in its database. A row-level security policy limits each account to its own row. The data is not end-to-end encrypted, so whoever runs the Supabase project can read it.
 
 Your browser keeps an unencrypted copy in `localStorage`, and it stays there after you sign out. On a shared computer, clear the site's data when you finish.
+
+You can delete your account on the Transactions tab. That removes your sign-in and your ledger from the database, along with the copy in that browser. Other browsers you used keep their copy until you clear the site's data there.
 
 The page also loads files from these services, which can see your IP address: jsDelivr (the Supabase library), Google Fonts, and SheetJS (only when you export to Excel).
 

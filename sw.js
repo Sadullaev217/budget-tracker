@@ -1,6 +1,6 @@
 // Service worker — caches the app shell so the tracker works offline.
 // Network-first for all requests: always try the network, fall back to cache.
-const CACHE_NAME = 'ledger-v9';
+const CACHE_NAME = 'ledger-v10';
 
 const APP_SHELL = [
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.min.js',
@@ -55,7 +55,7 @@ self.addEventListener('fetch', event => {
         return res;
       })
       .catch(async () => {
-        // Pages ask for lib.js?v=35, the shell is stored as lib.js.
+        // Pages ask for lib.js?v=36, the shell is stored as lib.js.
         const saved = await caches.match(event.request) || await caches.match(event.request, { ignoreSearch: true });
         return saved || Response.error();
       })

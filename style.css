@@ -563,6 +563,11 @@ input[aria-invalid="true"]{ border-color: var(--expense-text); }
 .btn:hover{ background: var(--accent-light); box-shadow: var(--glow); }
 .btn:active{ transform: scale(0.98); }
 .tab:focus-visible, .toggle-btn:focus-visible{ outline-offset: -2px; }
+.btn.danger{ background: transparent; border: 1px solid var(--expense); color: var(--expense-text); box-shadow: none; }
+.btn.danger:hover{ background: var(--expense); color: var(--bg); }
+.delete-account summary{ cursor: pointer; font-weight: 600; padding: 10px 0; }
+.delete-account p{ font-size: 0.92rem; line-height: 1.55; margin: 4px 0 16px; max-width: 65ch; }
+.delete-error{ color: var(--expense-text); font-size: 0.9rem; margin-top: 10px; }
 .btn.ghost{
   background: transparent;
   border: 1px solid var(--border);

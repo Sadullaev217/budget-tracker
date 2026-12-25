@@ -763,6 +763,21 @@ function renderTransactions(t){
       </div>
       <div class="backup-status" id="backup-status" role="status" aria-live="polite">${escapeHtml(backupStatus.msg)}</div>
     </div>
+    ${demo ? '' : `<div class="card">
+      <h2>Delete account</h2>
+      <details class="delete-account">
+        <summary>Delete my account and all my data</summary>
+        <p>This deletes your sign-in, every transaction, goal, budget and setting, and the copy in this browser. <strong>It can't be undone.</strong> Export a backup first if you want to keep your data.</p>
+        <form id="delete-account-form" class="form-row" novalidate>
+          <div class="field">
+            <label for="delete-confirm">Type DELETE to confirm</label>
+            <input type="text" id="delete-confirm" autocomplete="off" autocapitalize="characters" spellcheck="false">
+          </div>
+          <button type="submit" class="btn danger" id="delete-account-btn">Delete my account</button>
+        </form>
+        <div class="delete-error" id="delete-error" role="alert"></div>
+      </details>
+    </div>`}
   `;
 }
 
@@ -1203,6 +1218,23 @@ function attachTransactionHandlers(t){
       catSel.innerHTML = list.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
     });
   }
+
+  const deleteForm = document.getElementById('delete-account-form');
+  if(deleteForm) deleteForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = document.getElementById('delete-confirm');
+    if(!validateFields([[input, input.value.trim().toUpperCase() === 'DELETE' ? '' : 'Type DELETE to confirm.']])) return;
+    const btn = document.getElementById('delete-account-btn');
+    const errorBox = document.getElementById('delete-error');
+    errorBox.textContent = '';
+    btn.disabled = true;
+    btn.textContent = 'Deleting…';
+    const problem = await deleteAccount();
+    if(!problem) return;
+    errorBox.textContent = problem;
+    btn.disabled = false;
+    btn.textContent = 'Delete my account';
+  });
 
   const exportJsonBtn = document.getElementById('export-json-btn');
   if(exportJsonBtn){
